@@ -29,3 +29,10 @@ rootDir="./test/fixtures"
     [ $status -eq 0 ]
     [[ "$stdout" == "apiVersion"* ]]
 }
+
+@test "list with an item that can't be neated" {
+    run2 "$exe" -f - <<<'{"apiVersion":"v1","kind":"List","items":[{"apiVersion":"v1","kind":"Pod","metadata":{"name":"bad","labels":{"a":1}}}]}'
+    [ $status -eq 1 ]
+    [[ "$stderr" == *"item 1 (bad): "* ]]
+    [ -z "$stdout" ]
+}

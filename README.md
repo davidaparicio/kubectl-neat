@@ -62,6 +62,8 @@ This is the default mode if you run just `kubectl neat`. This command accepts an
 
 There's another optional optional flag, `-o/--output` which specifies the format for the output. If omitted it will default to the same format of the input (auto-detected). A yaml file can have multiple documents.
 
+Every item of a list is neated, both in a `List` and in a list of a single kind such as `PodList`. If one of them can't be neated, the command fails and names the item, without printing the others.
+
 Examples:
 ```bash
 kubectl get pod mypod -o yaml | kubectl neat

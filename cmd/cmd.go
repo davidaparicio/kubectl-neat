@@ -59,6 +59,8 @@ kubectl neat -f ./my-pod.json --output yaml`,
 				return err
 			}
 		}
+		// from here on errors are not about how the command was used
+		cmd.SilenceUsage = true
 		outFormat := *outputFormat
 		if !cmd.Flag("output").Changed {
 			outFormat = "same"
