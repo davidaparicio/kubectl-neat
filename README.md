@@ -99,3 +99,5 @@ RuntimeClass | add pod overhead according to runtime class | TODO
 ResourceQuota | implement the resource qouta feature | ignore
 Kubernetes Scheduler | assign pods to nodes | Remove `spec.nodeName`
 Deployment controller | roll out the pods of deployments | Remove the `deployment.kubernetes.io/revision` annotation from Deployments and ReplicaSets
+Multus (network plugin) | attach pods to additional networks | Remove the `k8s.v1.cni.cncf.io/network-status` and `k8s.v1.cni.cncf.io/networks-status` annotations from Pods
+SecurityContextConstraint (OpenShift) | validate pods and set their security context | Remove the `openshift.io/scc` annotation from Pods

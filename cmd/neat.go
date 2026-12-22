@@ -92,6 +92,7 @@ func Neat(in string) (string, error) {
 
 // systemAnnotations are the annotations that the system writes on each kind, and will write again if they are missing
 var systemAnnotations = map[string][]string{
+	"Pod":        {"k8s.v1.cni.cncf.io/network-status", "k8s.v1.cni.cncf.io/networks-status", "openshift.io/scc"},
 	"Deployment": {"deployment.kubernetes.io/revision"},
 	"ReplicaSet": {"deployment.kubernetes.io/revision"},
 }
