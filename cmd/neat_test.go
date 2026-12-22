@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/davidaparicio/kubectl-neat/pkg/testutil"
+	"github.com/davidaparicio/kubectl-neat/v2/pkg/testutil"
 )
 
 func TestNeatMetadata(t *testing.T) {

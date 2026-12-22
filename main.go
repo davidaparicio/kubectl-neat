@@ -1,7 +1,7 @@
 package main
 
 import (
-	"github.com/davidaparicio/kubectl-neat/cmd"
+	"github.com/davidaparicio/kubectl-neat/v2/cmd"
 )
 
 func main() {
