@@ -88,12 +88,17 @@ func neatList(in string) (string, error) {
 	var err error
 	draft := in
 	kind := gjson.Get(in, "kind").String()
-	for i, item := range gjson.Get(in, "items").Array() {
+	apiVersion := gjson.Get(in, "apiVersion").String()
+	items := gjson.Get(in, "items")
+	// setting the items one by one would copy the whole list for each of them
+	var neatItems strings.Builder
+	rest := items.Raw
+	for i, item := range items.Array() {
 		var itemNeat string
 		if kind == "List" {
 			itemNeat, err = Neat(item.String())
 		} else {
-			itemNeat, err = neatTypedItem(item, gjson.Get(in, "apiVersion").String(), strings.TrimSuffix(kind, "List"))
+			itemNeat, err = neatTypedItem(item, apiVersion, strings.TrimSuffix(kind, "List"))
 		}
 		if err != nil {
 			title := fmt.Sprintf("item %d", i+1)
@@ -102,9 +107,17 @@ func neatList(in string) (string, error) {
 			}
 			return draft, fmt.Errorf("%s: %w", title, err)
 		}
-		draft, err = sjson.SetRaw(draft, fmt.Sprintf("items.%d", i), itemNeat)
+		// keep what is between the items, such as the indentation
+		separator, after, _ := strings.Cut(rest, item.Raw)
+		neatItems.WriteString(separator)
+		neatItems.WriteString(itemNeat)
+		rest = after
+	}
+	if neatItems.Len() > 0 {
+		neatItems.WriteString(rest)
+		draft, err = sjson.SetRaw(draft, "items", neatItems.String())
 		if err != nil {
-			return draft, fmt.Errorf("error setting item %d : %v", i+1, err)
+			return draft, fmt.Errorf("error setting items : %v", err)
 		}
 	}
 	if kind != "List" {
