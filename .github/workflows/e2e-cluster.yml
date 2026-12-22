@@ -1,0 +1,46 @@
+name: Test (cluster)
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e-cluster:
+    name: kubectl and krew end-to-end tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          # GoReleaser needs the tags
+          fetch-depth: 0
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          # the latest patch, for its security fixes. go.mod only has the minimum version
+          go-version: "1.26.x"
+          check-latest: true
+      - name: Install bats
+        # the runner user cannot write to npm's default global prefix
+        run: |
+          npm install --global --prefix "$RUNNER_TEMP/bats" bats@1.13.0
+          echo "$RUNNER_TEMP/bats/bin" >> "$GITHUB_PATH"
+      - name: Install GoReleaser
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          install-only: true
+      - name: Install krew
+        # kubectl finds plugins by their name
+        run: |
+          GOBIN="$RUNNER_TEMP/krew" go install sigs.k8s.io/krew/cmd/krew@v0.5.0
+          mv "$RUNNER_TEMP/krew/krew" "$RUNNER_TEMP/krew/kubectl-krew"
+          echo "$RUNNER_TEMP/krew" >> "$GITHUB_PATH"
+          echo "$HOME/.krew/bin" >> "$GITHUB_PATH"
+      - name: Create a cluster
+        # kind and kubectl come with the runner image
+        run: kind create cluster --wait 120s
+      - name: Run the kubectl and krew tests
+        run: make test-integration

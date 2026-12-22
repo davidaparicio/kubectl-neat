@@ -1,0 +1,25 @@
+name: "Security Scan (govulncheck)"
+
+on:
+  schedule:
+    - cron: '21 10 * * 4'
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  govulncheck:
+    name: Known vulnerabilities
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          # the latest patch, for its security fixes. go.mod only has the minimum version
+          go-version: "1.26.x"
+          check-latest: true
+      - name: Run govulncheck
+        run: make vuln
