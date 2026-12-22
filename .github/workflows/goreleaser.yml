@@ -18,7 +18,7 @@ jobs:
       - name: Check that the krew manifest is for this version
         run: |
           grep -qxF "  version: \"$GITHUB_REF_NAME\"" krew-template.yaml
-          test "$(grep -cF "/releases/download/$GITHUB_REF_NAME/" krew-template.yaml)" = 4
+          test "$(grep -cF "/releases/download/$GITHUB_REF_NAME/" krew-template.yaml)" = 6
       - name: Set up Go
         uses: actions/setup-go@v6
         with:

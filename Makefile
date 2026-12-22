@@ -48,12 +48,12 @@ endif
 goreleaser: $(SRC)
 	goreleaser --clean $(goreleaserflags) 
 
-dist/kubectl-neat_darwin_arm64.tar.gz dist/kubectl-neat_darwin_amd64.tar.gz dist/kubectl-neat_linux_arm64.tar.gz dist/kubectl-neat_linux_amd64.tar.gz dist/checksums.txt: goreleaser
+dist/kubectl-neat_darwin_arm64.tar.gz dist/kubectl-neat_darwin_amd64.tar.gz dist/kubectl-neat_linux_arm64.tar.gz dist/kubectl-neat_linux_amd64.tar.gz dist/kubectl-neat_windows_arm64.tar.gz dist/kubectl-neat_windows_amd64.tar.gz dist/checksums.txt: goreleaser
 	# no op recipe
 	@:
 
 release: publish = 1
-release: dist/kubectl-neat_darwin_arm64.tar.gz dist/kubectl-neat_darwin_amd64.tar.gz dist/kubectl-neat_linux_arm64.tar.gz dist/kubectl-neat_linux_amd64.tar.gz dist/checksums.txt
+release: dist/kubectl-neat_darwin_arm64.tar.gz dist/kubectl-neat_darwin_amd64.tar.gz dist/kubectl-neat_linux_arm64.tar.gz dist/kubectl-neat_linux_amd64.tar.gz dist/kubectl-neat_windows_arm64.tar.gz dist/kubectl-neat_windows_amd64.tar.gz dist/checksums.txt
 	$(MAKE) krew-manifest
 
 # build the krew manifest for all platforms, from the checksums of a release that was already built into dist
@@ -63,18 +63,23 @@ krew-manifest:
 	./krew-package.sh 'darwin' 'amd64' 'neat' './dist'
 	./krew-package.sh 'linux' 'arm64' 'neat' './dist'
 	./krew-package.sh 'linux' 'amd64' 'neat' './dist'
+	./krew-package.sh 'windows' 'arm64' 'neat' './dist'
+	./krew-package.sh 'windows' 'amd64' 'neat' './dist'
 	# merge
 	yq -o json "dist/kubectl-neat_darwin_amd64.yaml" > dist/darwin-amd64.json
 	yq -o json "dist/kubectl-neat_darwin_arm64.yaml" > dist/darwin-arm64.json
 	yq -o json "dist/kubectl-neat_linux_amd64.yaml" > dist/linux-amd64.json
 	yq -o json "dist/kubectl-neat_linux_arm64.yaml" > dist/linux-arm64.json
+	yq -o json "dist/kubectl-neat_windows_amd64.yaml" > dist/windows-amd64.json
+	yq -o json "dist/kubectl-neat_windows_arm64.yaml" > dist/windows-arm64.json
 
-	rm dist/kubectl-neat_darwin_arm64.yaml dist/kubectl-neat_darwin_amd64.yaml dist/kubectl-neat_linux_arm64.yaml dist/kubectl-neat_linux_amd64.yaml
+	rm dist/kubectl-neat_darwin_arm64.yaml dist/kubectl-neat_darwin_amd64.yaml dist/kubectl-neat_linux_arm64.yaml dist/kubectl-neat_linux_amd64.yaml dist/kubectl-neat_windows_arm64.yaml dist/kubectl-neat_windows_amd64.yaml
 	jq --slurp '.[0].spec.platforms += .[1].spec.platforms | .[0]' 'dist/darwin-amd64.json' 'dist/darwin-arm64.json' > 'dist/darwin.json'
 	jq --slurp '.[0].spec.platforms += .[1].spec.platforms | .[0]' 'dist/linux-amd64.json' 'dist/linux-arm64.json' > 'dist/linux.json'
-	jq --slurp '.[0].spec.platforms += .[1].spec.platforms | .[0]' 'dist/linux.json' 'dist/darwin.json' > 'dist/kubectl-neat.json'
+	jq --slurp '.[0].spec.platforms += .[1].spec.platforms | .[0]' 'dist/windows-amd64.json' 'dist/windows-arm64.json' > 'dist/windows.json'
+	jq --slurp '.[0].spec.platforms += .[1].spec.platforms + .[2].spec.platforms | .[0]' 'dist/linux.json' 'dist/darwin.json' 'dist/windows.json' > 'dist/kubectl-neat.json'
 	yq -o yaml --prettyPrint dist/kubectl-neat.json > dist/kubectl-neat.yaml
-	rm dist/kubectl-neat.json dist/darwin.json dist/linux.json dist/darwin-amd64.json dist/darwin-arm64.json dist/linux-amd64.json dist/linux-arm64.json
+	rm dist/kubectl-neat.json dist/darwin.json dist/linux.json dist/windows.json dist/darwin-amd64.json dist/darwin-arm64.json dist/linux-amd64.json dist/linux-arm64.json dist/windows-amd64.json dist/windows-arm64.json
 
 clean:
 	rm -rf dist
