@@ -1,0 +1,29 @@
+name: Release (GoReleaser)
+
+on:
+  workflow_call:
+
+permissions:
+  contents: write # create the GitHub release and upload its archives
+
+jobs:
+  goreleaser:
+    name: Build and publish the release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Run GoReleaser
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
