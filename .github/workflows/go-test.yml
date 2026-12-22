@@ -18,7 +18,9 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v6
         with:
-          go-version-file: go.mod
+          # the latest patch, for its security fixes. go.mod only has the minimum version
+          go-version: "1.26.x"
+          check-latest: true
       - name: Run tests
         run: go test -v -race -coverpkg=./... -coverprofile=cover.out -covermode=atomic ./...
       - name: Upload coverage reports to Codecov
@@ -38,7 +40,9 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v6
         with:
-          go-version-file: go.mod
+          # the latest patch, for its security fixes. go.mod only has the minimum version
+          go-version: "1.26.x"
+          check-latest: true
       - name: Install bats
         # the runner user cannot write to npm's default global prefix
         run: |
