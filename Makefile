@@ -4,11 +4,12 @@
 # make test: run all tests
 # make test-unit: just unit tests
 # make test-e2e: just e2e tests
-# make release: after git tag, release to github and prepare krew file
+# make release: after git tag, release to github and prepare krew file (CI does this when a tag is pushed)
+# make krew-manifest: just prepare krew file, from an existing dist
 # make update-deps: bump all Go dependencies (k8s pins respected via K8S_VERSION)
 # make vuln: run govulncheck
 
-.PHONY: test test-unit test-e2e build goreleaser release clean update-deps vuln
+.PHONY: test test-unit test-e2e build goreleaser release krew-manifest clean update-deps vuln
 
 os ?= $(shell uname -s | tr '[:upper:]' '[:lower:]')
 arch ?= $(shell go env GOARCH | tr '[:upper:]' '[:lower:]')
@@ -53,6 +54,11 @@ dist/kubectl-neat_darwin_arm64.tar.gz dist/kubectl-neat_darwin_amd64.tar.gz dist
 
 release: publish = 1
 release: dist/kubectl-neat_darwin_arm64.tar.gz dist/kubectl-neat_darwin_amd64.tar.gz dist/kubectl-neat_linux_arm64.tar.gz dist/kubectl-neat_linux_amd64.tar.gz dist/checksums.txt
+	$(MAKE) krew-manifest
+
+# build the krew manifest for all platforms, from the checksums of a release that was already built into dist
+krew-manifest:
+	test -s dist/checksums.txt
 	./krew-package.sh 'darwin' 'arm64' 'neat' './dist'
 	./krew-package.sh 'darwin' 'amd64' 'neat' './dist'
 	./krew-package.sh 'linux' 'arm64' 'neat' './dist'

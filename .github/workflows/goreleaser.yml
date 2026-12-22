@@ -15,6 +15,10 @@ jobs:
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
+      - name: Check that the krew manifest is for this version
+        run: |
+          grep -qxF "  version: \"$GITHUB_REF_NAME\"" krew-template.yaml
+          test "$(grep -cF "/releases/download/$GITHUB_REF_NAME/" krew-template.yaml)" = 4
       - name: Set up Go
         uses: actions/setup-go@v6
         with:
@@ -27,3 +31,9 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Attach the krew manifest to the release
+        run: |
+          make krew-manifest
+          gh release upload "$GITHUB_REF_NAME" dist/kubectl-neat.yaml
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
