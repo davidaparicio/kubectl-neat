@@ -8,19 +8,28 @@ import (
 	"github.com/davidaparicio/kubectl-neat/pkg/testutil"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/scheme"
+	admissionregistrationv1 "k8s.io/kubernetes/pkg/apis/admissionregistration/v1"
 	appsv1 "k8s.io/kubernetes/pkg/apis/apps/v1"
+	autoscalingv1 "k8s.io/kubernetes/pkg/apis/autoscaling/v1"
+	autoscalingv2 "k8s.io/kubernetes/pkg/apis/autoscaling/v2"
 	batchv1 "k8s.io/kubernetes/pkg/apis/batch/v1"
+	networkingv1 "k8s.io/kubernetes/pkg/apis/networking/v1"
+	rbacv1 "k8s.io/kubernetes/pkg/apis/rbac/v1"
+	schedulingv1 "k8s.io/kubernetes/pkg/apis/scheduling/v1"
+	storagev1 "k8s.io/kubernetes/pkg/apis/storage/v1"
 )
 
-// applyDefaults returns the json of a workload as the api server would complete it
+// applyDefaults returns the json of an object as the api server would complete it
 func applyDefaults(t *testing.T, in string) string {
 	t.Helper()
 	s := runtime.NewScheme()
-	if err := appsv1.AddToScheme(s); err != nil {
-		t.Fatal(err)
-	}
-	if err := batchv1.AddToScheme(s); err != nil {
-		t.Fatal(err)
+	for _, add := range []func(*runtime.Scheme) error{
+		admissionregistrationv1.AddToScheme, appsv1.AddToScheme, autoscalingv1.AddToScheme, autoscalingv2.AddToScheme,
+		batchv1.AddToScheme, networkingv1.AddToScheme, rbacv1.AddToScheme, schedulingv1.AddToScheme, storagev1.AddToScheme,
+	} {
+		if err := add(s); err != nil {
+			t.Fatal(err)
+		}
 	}
 	obj, _, err := scheme.Codecs.UniversalDeserializer().Decode([]byte(in), nil, nil)
 	if err != nil {

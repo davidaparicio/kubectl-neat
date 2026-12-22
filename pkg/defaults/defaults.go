@@ -13,9 +13,15 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/scheme"
+	admissionregistrationv1 "k8s.io/kubernetes/pkg/apis/admissionregistration/v1"
 	appsv1 "k8s.io/kubernetes/pkg/apis/apps/v1"
+	autoscalingv1 "k8s.io/kubernetes/pkg/apis/autoscaling/v1"
+	autoscalingv2 "k8s.io/kubernetes/pkg/apis/autoscaling/v2"
 	batchv1 "k8s.io/kubernetes/pkg/apis/batch/v1"
 	corev1 "k8s.io/kubernetes/pkg/apis/core/v1"
+	networkingv1 "k8s.io/kubernetes/pkg/apis/networking/v1"
+	schedulingv1 "k8s.io/kubernetes/pkg/apis/scheduling/v1"
+	storagev1 "k8s.io/kubernetes/pkg/apis/storage/v1"
 )
 
 // NeatDefaults gets a json document representing a Kubernetes resource, and removes all fields with default values.
@@ -32,12 +38,14 @@ func NeatDefaults(in string) (string, error) {
 		return in, nil
 	}
 
-	specJSON := gjson.Get(in, "spec")
-	if !specJSON.IsObject() {
-		return in, nil
-	}
 	var candidates []field
-	collectFields(specJSON, "spec", &candidates)
+	if paths, ok := pathsOutsideSpec[pom.Kind]; ok {
+		for _, path := range paths {
+			collectField(gjson.Get(in, path), path, &candidates)
+		}
+	} else if specJSON := gjson.Get(in, "spec"); specJSON.IsObject() {
+		collectFields(specJSON, "spec", &candidates)
+	}
 
 	// don't delete from 'in' while testing, because that would affect the following isDefault tests
 	var pathsToDelete []string
@@ -52,6 +60,14 @@ func NeatDefaults(in string) (string, error) {
 		}
 	}
 	return deleteDefaults(in, pathsToDelete)
+}
+
+// pathsOutsideSpec has where to look for default values in the kinds that don't have a spec
+var pathsOutsideSpec = map[string][]string{
+	"MutatingWebhookConfiguration":   {"webhooks"},
+	"PriorityClass":                  {"preemptionPolicy"},
+	"StorageClass":                   {"reclaimPolicy", "volumeBindingMode"},
+	"ValidatingWebhookConfiguration": {"webhooks"},
 }
 
 // deleteDefaults deletes the given paths, as long as Kubernetes would still see the same object.
@@ -111,13 +127,20 @@ func collectFields(cur gjson.Result, path string, res *[]field) {
 		} else {
 			childPath = jsonpath.Join(path, k.String())
 		}
-		if v.IsObject() || v.IsArray() {
-			collectFields(v, childPath, res)
-		} else if !isArray && v.Type != gjson.Null {
-			*res = append(*res, field{path: childPath, value: v.String()})
+		if !isArray || v.IsObject() || v.IsArray() {
+			collectField(v, childPath, res)
 		}
 		return true
 	})
+}
+
+// collectField lists the object field 'cur', or the fields under it if it's not a scalar
+func collectField(cur gjson.Result, path string, res *[]field) {
+	if cur.IsObject() || cur.IsArray() {
+		collectFields(cur, path, res)
+	} else if cur.Type != gjson.Null { // also the type of a field that doesn't exist
+		*res = append(*res, field{path: path, value: cur.String()})
+	}
 }
 
 var myscheme *runtime.Scheme
@@ -125,7 +148,18 @@ var decoder runtime.Decoder
 
 func init() {
 	myscheme = runtime.NewScheme()
-	for _, add := range []func(*runtime.Scheme) error{corev1.AddToScheme, appsv1.AddToScheme, batchv1.AddToScheme} {
+	// rbac is left out on purpose: its only default is apiGroup, which the schema of older Kubernetes versions requires
+	for _, add := range []func(*runtime.Scheme) error{
+		admissionregistrationv1.AddToScheme,
+		appsv1.AddToScheme,
+		autoscalingv1.AddToScheme,
+		autoscalingv2.AddToScheme,
+		batchv1.AddToScheme,
+		corev1.AddToScheme,
+		networkingv1.AddToScheme,
+		schedulingv1.AddToScheme,
+		storagev1.AddToScheme,
+	} {
 		if err := add(myscheme); err != nil {
 			panic(err)
 		}
