@@ -123,6 +123,9 @@ func TestNeatSystemAnnotations(t *testing.T) {
 		{"replica set revision", "ReplicaSet", revision + `,"my":"a"`, `"my":"a"`},
 		{"only the revision", "Deployment", revision, ""},
 		{"restart", "Deployment", `"kubectl.kubernetes.io/restartedAt":"2026-01-01T00:00:00Z"`, `"kubectl.kubernetes.io/restartedAt":"2026-01-01T00:00:00Z"`},
+		{"network status and security context constraint", "Pod", `"k8s.v1.cni.cncf.io/network-status":"[]","k8s.v1.cni.cncf.io/networks-status":"[]","openshift.io/scc":"restricted-v2"`, ""},
+		{"requested networks and other openshift annotations", "Pod", `"k8s.v1.cni.cncf.io/networks":"net1","openshift.io/scc":"restricted-v2","openshift.io/required-scc":"restricted-v2"`, `"k8s.v1.cni.cncf.io/networks":"net1","openshift.io/required-scc":"restricted-v2"`},
+		{"pod annotations of another kind", "ConfigMap", `"k8s.v1.cni.cncf.io/network-status":"[]","openshift.io/scc":"a"`, `"k8s.v1.cni.cncf.io/network-status":"[]","openshift.io/scc":"a"`},
 		{"revision of another kind", "ConfigMap", revision, revision},
 	}
 	for _, c := range cases {
