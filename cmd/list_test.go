@@ -33,8 +33,8 @@ func TestNeatListItemError(t *testing.T) {
 	}
 }
 
-// TestNeatTypedList covers lists of a single kind. The api server leaves the kind out of their items.
-func TestNeatTypedList(t *testing.T) {
+// TestNeatList covers lists, also of a single kind. The api server leaves the kind out of the items of those.
+func TestNeatList(t *testing.T) {
 	cases := []struct{ title, data, expect string }{
 		{
 			title:  "items without a kind",
@@ -50,6 +50,11 @@ func TestNeatTypedList(t *testing.T) {
 			title:  "custom resources",
 			data:   `{"apiVersion":"example.com/v1","kind":"FooList","metadata":{"continue":"","resourceVersion":"1"},"items":[{"apiVersion":"example.com/v1","kind":"Foo","metadata":{"name":"a","uid":"u"},"spec":{"dnsPolicy":"ClusterFirst"},"status":{}}]}`,
 			expect: `{"apiVersion":"example.com/v1","kind":"FooList","items":[{"apiVersion":"example.com/v1","kind":"Foo","metadata":{"name":"a"},"spec":{"dnsPolicy":"ClusterFirst"}}]}`,
+		},
+		{
+			title:  "list of any kind",
+			data:   `{"apiVersion":"v1","kind":"List","metadata":{"resourceVersion":""},"items":[{"apiVersion":"v1","kind":"Pod",` + rawPodBody + `}]}`,
+			expect: `{"apiVersion":"v1","kind":"List","items":[{"apiVersion":"v1","kind":"Pod",` + neatPodBody + `}]}`,
 		},
 		{
 			title:  "no items",

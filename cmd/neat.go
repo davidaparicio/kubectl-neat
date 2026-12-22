@@ -115,6 +115,9 @@ func neatList(in string) (string, error) {
 	if err != nil {
 		return draft, fmt.Errorf("error in neatMetadata : %v", err)
 	}
+	if len(gjson.Get(draft, "metadata").Map()) == 0 {
+		return sjson.Delete(draft, "metadata")
+	}
 	return draft, nil
 }
 
