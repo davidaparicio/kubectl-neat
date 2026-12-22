@@ -19,8 +19,6 @@
                     }
                 ]
             }
-        ],
-        "priority": 0,
-        "serviceAccountName": "default"
+        ]
     }
 }

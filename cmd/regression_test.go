@@ -45,12 +45,12 @@ func TestNeatPreservesMeaning(t *testing.T) {
 		},
 		{
 			title:  "volumes next to several token volumes",
-			data:   pod(`{"containers":[{"name":"c","image":"i:1","volumeMounts":[{"name":"default-token-a","mountPath":"/a"},{"name":"default-token-b","mountPath":"/b"},{"name":"my","mountPath":"/my"}]}],"volumes":[{"name":"default-token-a","secret":{"secretName":"a"}},{"name":"default-token-b","secret":{"secretName":"b"}},{"name":"my","hostPath":{"path":"/my"}}]}`),
+			data:   pod(`{"containers":[{"name":"c","image":"i:1","volumeMounts":[{"name":"default-token-aaaaa","mountPath":"/var/run/secrets/kubernetes.io/serviceaccount"},{"name":"default-token-bbbbb","mountPath":"/var/run/secrets/kubernetes.io/serviceaccount"},{"name":"my","mountPath":"/my"}]}],"volumes":[{"name":"default-token-aaaaa","secret":{"secretName":"default-token-aaaaa"}},{"name":"default-token-bbbbb","secret":{"secretName":"default-token-bbbbb"}},{"name":"my","hostPath":{"path":"/my"}}]}`),
 			expect: pod(`{"containers":[{"name":"c","image":"i:1","volumeMounts":[{"name":"my","mountPath":"/my"}]}],"volumes":[{"name":"my","hostPath":{"path":"/my"}}]}`),
 		},
 		{
 			title:  "list left empty by token removal",
-			data:   pod(`{"containers":[{"name":"c","image":"i:1","resources":{},"volumeMounts":[{"name":"default-token-a","mountPath":"/a"}]}],"securityContext":{},"volumes":[{"name":"default-token-a","secret":{"secretName":"a"}}]}`),
+			data:   pod(`{"containers":[{"name":"c","image":"i:1","resources":{},"volumeMounts":[{"name":"default-token-aaaaa","mountPath":"/var/run/secrets/kubernetes.io/serviceaccount"}]}],"securityContext":{},"volumes":[{"name":"default-token-aaaaa","secret":{"secretName":"default-token-aaaaa"}}]}`),
 			expect: pod(`{"containers":[{"name":"c","image":"i:1"}]}`),
 		},
 		{
@@ -140,6 +140,8 @@ func TestNeatSystemAnnotations(t *testing.T) {
 		{"requested networks and other openshift annotations", "Pod", `"k8s.v1.cni.cncf.io/networks":"net1","openshift.io/scc":"restricted-v2","openshift.io/required-scc":"restricted-v2"`, `"k8s.v1.cni.cncf.io/networks":"net1","openshift.io/required-scc":"restricted-v2"`},
 		{"pod annotations of another kind", "ConfigMap", `"k8s.v1.cni.cncf.io/network-status":"[]","openshift.io/scc":"a"`, `"k8s.v1.cni.cncf.io/network-status":"[]","openshift.io/scc":"a"`},
 		{"revision of another kind", "ConfigMap", revision, revision},
+		{"daemon set generation", "DaemonSet", `"deprecated.daemonset.template.generation":"1","my":"a"`, `"my":"a"`},
+		{"volume claim", "PersistentVolumeClaim", `"pv.kubernetes.io/bind-completed":"yes","pv.kubernetes.io/bound-by-controller":"yes","volume.beta.kubernetes.io/storage-provisioner":"p","volume.kubernetes.io/selected-node":"n","volume.kubernetes.io/storage-provisioner":"p","volume.beta.kubernetes.io/storage-class":"c"`, `"volume.beta.kubernetes.io/storage-class":"c"`},
 	}
 	for _, c := range cases {
 		t.Run(c.title, func(t *testing.T) {

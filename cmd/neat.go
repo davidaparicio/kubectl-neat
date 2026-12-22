@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/davidaparicio/kubectl-neat/pkg/defaults"
@@ -36,11 +37,11 @@ func Neat(in string) (string, error) {
 	}
 
 	// controllers neating
-	draft, err = neatScheduler(draft)
-	if err != nil {
-		return draft, fmt.Errorf("error in neatScheduler : %v", err)
-	}
 	if kind == "Pod" {
+		draft, err = neatScheduler(draft)
+		if err != nil {
+			return draft, fmt.Errorf("error in neatScheduler : %v", err)
+		}
 		draft, err = neatServiceAccount(draft)
 		if err != nil {
 			return draft, fmt.Errorf("error in neatServiceAccount : %v", err)
@@ -48,6 +49,24 @@ func Neat(in string) (string, error) {
 		draft, err = neatTolerations(draft)
 		if err != nil {
 			return draft, fmt.Errorf("error in neatTolerations : %v", err)
+		}
+		draft, err = neatPriority(draft)
+		if err != nil {
+			return draft, fmt.Errorf("error in neatPriority : %v", err)
+		}
+	}
+	// other groups have kinds with these names too, such as the Service of Knative
+	apiVersion := gjson.Get(in, "apiVersion").String()
+	if kind == "Job" && strings.HasPrefix(apiVersion, "batch/") {
+		draft, err = neatJob(draft)
+		if err != nil {
+			return draft, fmt.Errorf("error in neatJob : %v", err)
+		}
+	}
+	if kind == "Service" && apiVersion == "v1" {
+		draft, err = neatService(draft)
+		if err != nil {
+			return draft, fmt.Errorf("error in neatService : %v", err)
 		}
 	}
 
@@ -79,8 +98,16 @@ func isList(in string) bool {
 	if kind == "List" {
 		return true
 	}
-	// lists don't have a name, but a custom resource whose kind happens to end with List does
-	return strings.HasSuffix(kind, "List") && gjson.Get(in, "items").IsArray() && !gjson.Get(in, "metadata.name").Exists()
+	if !strings.HasSuffix(kind, "List") || !gjson.Get(in, "items").IsArray() {
+		return false
+	}
+	// a custom resource can have a kind that ends with List, but the metadata of a list never has any of these
+	for _, key := range []string{"name", "generateName", "namespace", "labels", "annotations"} {
+		if gjson.Get(in, "metadata."+key).Exists() {
+			return false
+		}
+	}
+	return true
 }
 
 // neatList neats every item of a list, and the list itself
@@ -156,6 +183,14 @@ var systemAnnotations = map[string][]string{
 	"Pod":        {"k8s.v1.cni.cncf.io/network-status", "k8s.v1.cni.cncf.io/networks-status", "openshift.io/scc"},
 	"Deployment": {"deployment.kubernetes.io/revision"},
 	"ReplicaSet": {"deployment.kubernetes.io/revision"},
+	"DaemonSet":  {"deprecated.daemonset.template.generation"},
+	"PersistentVolumeClaim": {
+		"pv.kubernetes.io/bind-completed",
+		"pv.kubernetes.io/bound-by-controller",
+		"volume.beta.kubernetes.io/storage-provisioner",
+		"volume.kubernetes.io/selected-node",
+		"volume.kubernetes.io/storage-provisioner",
+	},
 }
 
 func neatMetadata(in string) (string, error) {
@@ -170,9 +205,9 @@ func neatMetadata(in string) (string, error) {
 			return in, fmt.Errorf("error deleting annotation %s : %v", annotation, err)
 		}
 	}
-	// TODO: prettify this. gjson's @pretty is ok but setRaw the pretty code gives unwanted result
-	newMeta := gjson.Get(in, "{metadata.name,metadata.generateName,metadata.namespace,metadata.labels,metadata.annotations,metadata.finalizers,metadata.ownerReferences}")
-	in, err = sjson.Set(in, "metadata", newMeta.Value())
+	// set the raw json, since encoding the values again would escape characters such as < and &
+	newMeta := gjson.Get(in, "{metadata.annotations,metadata.finalizers,metadata.generateName,metadata.labels,metadata.name,metadata.namespace,metadata.ownerReferences}|@ugly")
+	in, err = sjson.SetRaw(in, "metadata", newMeta.Raw)
 	if err != nil {
 		return in, fmt.Errorf("error setting new metadata : %v", err)
 	}
@@ -183,15 +218,27 @@ func neatStatus(in string) (string, error) {
 	return sjson.Delete(in, "status")
 }
 
+// neatScheduler removes the node of a pod. If it was set by the user it's removed too, because there is no way to tell
 func neatScheduler(in string) (string, error) {
 	return sjson.Delete(in, "spec.nodeName")
 }
 
 func neatServiceAccount(in string) (string, error) {
 	var err error
+	spec := gjson.Get(in, "spec")
+	// Deprecated: serviceAccount is a copy of serviceAccountName, but a manifest can have only one of them
+	deprecatedName := spec.Get("serviceAccount").String()
+	accountName := spec.Get("serviceAccountName").String()
+	if accountName == "" {
+		accountName = deprecatedName
+	}
+	if accountName == "" {
+		accountName = "default"
+	}
+
 	tokenVolumes := map[string]bool{}
-	for _, v := range gjson.Get(in, "spec.volumes").Array() {
-		if isTokenVolume(v) {
+	for _, v := range spec.Get("volumes").Array() {
+		if isTokenVolume(v, accountName, spec) {
 			tokenVolumes[v.Get("name").String()] = true
 		}
 	}
@@ -208,8 +255,117 @@ func neatServiceAccount(in string) (string, error) {
 			}
 		}
 	}
-	in, _ = sjson.Delete(in, "spec.serviceAccount") //Deprecated: Use serviceAccountName instead
 
+	for key, removable := range map[string]bool{
+		"spec.serviceAccount": deprecatedName == spec.Get("serviceAccountName").String() || deprecatedName == "default",
+		// the ServiceAccount admission controller sets it on every pod that has no service account
+		"spec.serviceAccountName": accountName == "default",
+	} {
+		if !removable {
+			continue
+		}
+		in, err = sjson.Delete(in, key)
+		if err != nil {
+			return in, fmt.Errorf("error deleting %s : %v", key, err)
+		}
+	}
+	return in, nil
+}
+
+// neatPriority removes what the Priority admission controller sets on pods that don't have a priority class.
+// It computes these fields for every new pod, and rejects those that have another value.
+func neatPriority(in string) (string, error) {
+	var err error
+	for key, value := range map[string]string{"spec.priority": "0", "spec.preemptionPolicy": "PreemptLowerPriority"} {
+		if gjson.Get(in, key).String() != value {
+			continue
+		}
+		in, err = sjson.Delete(in, key)
+		if err != nil {
+			return in, fmt.Errorf("error deleting %s : %v", key, err)
+		}
+	}
+	return in, nil
+}
+
+// jobUIDLabels and jobNameLabels are the labels that the api server adds to jobs, with and without a prefix
+var (
+	jobUIDLabels  = []string{"batch.kubernetes.io/controller-uid", "controller-uid"}
+	jobNameLabels = []string{"batch.kubernetes.io/job-name", "job-name"}
+)
+
+// neatJob removes the selector that the api server generates for a job, and the labels that go with it.
+// They have the uid of the job, so the api server rejects them in a new one.
+func neatJob(in string) (string, error) {
+	var err error
+	if gjson.Get(in, "spec.manualSelector").Bool() {
+		return in, nil
+	}
+	uid := generatedJobUID(gjson.Get(in, "spec.selector"))
+	if uid == "" {
+		return in, nil
+	}
+	in, err = sjson.Delete(in, "spec.selector")
+	if err != nil {
+		return in, fmt.Errorf("error deleting selector : %v", err)
+	}
+	name := gjson.Get(in, "metadata.name").String()
+	for _, path := range []string{"metadata.labels", "spec.template.metadata.labels"} {
+		// the job gets a copy of the labels of its template, but only if it has none.
+		// without the uid the labels are not that copy, so a job-name was set by the user
+		if gjson.Get(in, jsonpath.Join(path, jobUIDLabels[0])).String() != uid && gjson.Get(in, jsonpath.Join(path, jobUIDLabels[1])).String() != uid {
+			continue
+		}
+		for value, labels := range map[string][]string{uid: jobUIDLabels, name: jobNameLabels} {
+			for _, label := range labels {
+				labelPath := jsonpath.Join(path, label)
+				if gjson.Get(in, labelPath).String() != value {
+					continue
+				}
+				in, err = sjson.Delete(in, labelPath)
+				if err != nil {
+					return in, fmt.Errorf("error deleting label %s : %v", label, err)
+				}
+			}
+		}
+	}
+	return in, nil
+}
+
+// generatedJobUID returns the uid in the selector of a job, or empty if the selector has anything else
+func generatedJobUID(selector gjson.Result) string {
+	matchLabels := selector.Get("matchLabels").Map()
+	if len(selector.Map()) != 1 || len(matchLabels) != 1 {
+		return ""
+	}
+	for _, label := range jobUIDLabels {
+		if uid, ok := matchLabels[label]; ok {
+			return uid.String()
+		}
+	}
+	return ""
+}
+
+// neatService removes the fields of a service that repeat what others say.
+// clusterIP and ipFamilies are kept: they can be allocated by the api server or chosen by the user, and look the same.
+func neatService(in string) (string, error) {
+	var err error
+	spec := gjson.Get(in, "spec")
+	clusterIP, clusterIPs, ipFamilies := spec.Get("clusterIP").String(), spec.Get("clusterIPs").Array(), spec.Get("ipFamilies").Array()
+	if len(clusterIPs) == 1 && clusterIPs[0].String() == clusterIP {
+		in, err = sjson.Delete(in, "spec.clusterIPs")
+		if err != nil {
+			return in, fmt.Errorf("error deleting clusterIPs : %v", err)
+		}
+	}
+	// a headless service without a selector is dual stack unless told otherwise
+	defaultsToDualStack := clusterIP == "None" && len(spec.Get("selector").Map()) == 0
+	if spec.Get("ipFamilyPolicy").String() == "SingleStack" && !defaultsToDualStack && len(clusterIPs) < 2 && len(ipFamilies) < 2 {
+		in, err = sjson.Delete(in, "spec.ipFamilyPolicy")
+		if err != nil {
+			return in, fmt.Errorf("error deleting ipFamilyPolicy : %v", err)
+		}
+	}
 	return in, nil
 }
 
@@ -275,13 +431,38 @@ func neatPodTemplate(in string) (string, error) {
 	return in, nil
 }
 
-// isTokenVolume tells if a volume was added by the ServiceAccount admission controller
-func isTokenVolume(volume gjson.Result) bool {
+// tokenSuffix is what the token controller adds to the name of a service account to name its secrets
+var tokenSuffix = regexp.MustCompile(`^-token-[a-z0-9]{5}$`)
+
+// isTokenVolume tells if a volume of a pod was added by the ServiceAccount admission controller
+func isTokenVolume(volume gjson.Result, accountName string, podSpec gjson.Result) bool {
 	name := volume.Get("name").String()
-	if strings.HasPrefix(name, "default-token-") { // up to Kubernetes 1.20
-		return true
+	if strings.HasPrefix(name, "kube-api-access-") {
+		return volume.Get("projected.sources.#.serviceAccountToken|0").Exists()
 	}
-	return strings.HasPrefix(name, "kube-api-access-") && volume.Get("projected.sources.#.serviceAccountToken|0").Exists()
+
+	// up to Kubernetes 1.20, it's a secret named after the service account. Volume names can't have dots
+	secretName := volume.Get("secret.secretName").String()
+	suffix, ok := strings.CutPrefix(secretName, accountName)
+	if !ok || !tokenSuffix.MatchString(suffix) || name != strings.ReplaceAll(secretName, ".", "-") {
+		return false
+	}
+	// a user can mount the same secret, but the admission controller always does it at this path
+	mounted := false
+	for _, containers := range []string{"initContainers", "containers", "ephemeralContainers"} {
+		for _, container := range podSpec.Get(containers).Array() {
+			for _, mount := range container.Get("volumeMounts").Array() {
+				if mount.Get("name").String() != name {
+					continue
+				}
+				if mount.Get("mountPath").String() != "/var/run/secrets/kubernetes.io/serviceaccount" {
+					return false
+				}
+				mounted = true
+			}
+		}
+	}
+	return mounted
 }
 
 // deleteNamedItems removes the items with the given names from the list at listPath

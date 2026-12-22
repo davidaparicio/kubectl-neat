@@ -245,7 +245,6 @@ func TestNeatServiceAccount(t *testing.T) {
 							]
 						}
 					],
-					"serviceAccountName": "default",
 					"volumes": [
 						{
 							"name": "my",

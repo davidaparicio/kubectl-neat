@@ -66,6 +66,7 @@ func NeatDefaults(in string) (string, error) {
 var pathsOutsideSpec = map[string][]string{
 	"MutatingWebhookConfiguration":   {"webhooks"},
 	"PriorityClass":                  {"preemptionPolicy"},
+	"Secret":                         {"type"},
 	"StorageClass":                   {"reclaimPolicy", "volumeBindingMode"},
 	"ValidatingWebhookConfiguration": {"webhooks"},
 }
