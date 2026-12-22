@@ -53,6 +53,20 @@ func TestNeatPreservesMeaning(t *testing.T) {
 			data:   pod(`{"containers":[{"name":"c","image":"i:1","resources":{},"volumeMounts":[{"name":"default-token-a","mountPath":"/a"}]}],"securityContext":{},"volumes":[{"name":"default-token-a","secret":{"secretName":"a"}}]}`),
 			expect: pod(`{"containers":[{"name":"c","image":"i:1"}]}`),
 		},
+		{
+			title:  "projected token volume in all kinds of containers",
+			data:   pod(`{"initContainers":[{"name":"i","image":"i:1","volumeMounts":[{"name":"kube-api-access-x7k2p","mountPath":"/var/run/secrets/kubernetes.io/serviceaccount","readOnly":true},{"name":"my","mountPath":"/my"}]}],"containers":[{"name":"c","image":"i:1","volumeMounts":[{"name":"kube-api-access-x7k2p","mountPath":"/var/run/secrets/kubernetes.io/serviceaccount","readOnly":true},{"name":"my","mountPath":"/my"}]}],"ephemeralContainers":[{"name":"e","image":"i:1","volumeMounts":[{"name":"kube-api-access-x7k2p","mountPath":"/var/run/secrets/kubernetes.io/serviceaccount","readOnly":true},{"name":"my","mountPath":"/my"}]}],"volumes":[{"name":"kube-api-access-x7k2p","projected":{"defaultMode":420,"sources":[{"serviceAccountToken":{"expirationSeconds":3607,"path":"token"}},{"configMap":{"name":"kube-root-ca.crt","items":[{"key":"ca.crt","path":"ca.crt"}]}}]}},{"name":"my","hostPath":{"path":"/my"}}]}`),
+			expect: pod(`{"initContainers":[{"name":"i","image":"i:1","volumeMounts":[{"name":"my","mountPath":"/my"}]}],"containers":[{"name":"c","image":"i:1","volumeMounts":[{"name":"my","mountPath":"/my"}]}],"ephemeralContainers":[{"name":"e","image":"i:1","volumeMounts":[{"name":"my","mountPath":"/my"}]}],"volumes":[{"name":"my","hostPath":{"path":"/my"}}]}`),
+		},
+		{
+			title:  "nothing left but the projected token volume",
+			data:   pod(`{"initContainers":[{"name":"i","image":"i:1","volumeMounts":[{"name":"kube-api-access-x7k2p","mountPath":"/var/run/secrets/kubernetes.io/serviceaccount","readOnly":true}]}],"containers":[{"name":"c","image":"i:1","volumeMounts":[{"name":"kube-api-access-x7k2p","mountPath":"/var/run/secrets/kubernetes.io/serviceaccount","readOnly":true}]}],"ephemeralContainers":[{"name":"e","image":"i:1","volumeMounts":[{"name":"kube-api-access-x7k2p","mountPath":"/var/run/secrets/kubernetes.io/serviceaccount","readOnly":true}]}],"volumes":[{"name":"kube-api-access-x7k2p","projected":{"defaultMode":420,"sources":[{"serviceAccountToken":{"expirationSeconds":3607,"path":"token"}},{"configMap":{"name":"kube-root-ca.crt","items":[{"key":"ca.crt","path":"ca.crt"}]}}]}}]}`),
+			expect: pod(`{"initContainers":[{"name":"i","image":"i:1"}],"containers":[{"name":"c","image":"i:1"}],"ephemeralContainers":[{"name":"e","image":"i:1"}]}`),
+		},
+		{
+			title: "user volume named like a token volume",
+			data:  pod(`{"containers":[{"name":"c","image":"i:1","volumeMounts":[{"name":"kube-api-access-logs","mountPath":"/logs"}]}],"volumes":[{"name":"kube-api-access-logs","hostPath":{"path":"/logs"}}]}`),
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.title, func(t *testing.T) {

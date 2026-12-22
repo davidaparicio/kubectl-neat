@@ -106,19 +106,23 @@ func neatScheduler(in string) (string, error) {
 
 func neatServiceAccount(in string) (string, error) {
 	var err error
-	// keep an eye open on https://github.com/tidwall/sjson/issues/11
-	// when it's implemented, we can do:
-	// sjson.delete(in, "spec.volumes.#(name%default-token-*)")
-	// sjson.delete(in, "spec.containers.#.volumeMounts.#(name%default-token-*)")
-
-	in, err = deleteTokenItems(in, "spec.volumes")
+	tokenVolumes := map[string]bool{}
+	for _, v := range gjson.Get(in, "spec.volumes").Array() {
+		if isTokenVolume(v) {
+			tokenVolumes[v.Get("name").String()] = true
+		}
+	}
+	in, err = deleteNamedItems(in, "spec.volumes", tokenVolumes)
 	if err != nil {
 		return in, err
 	}
-	for ci := range gjson.Get(in, "spec.containers").Array() {
-		in, err = deleteTokenItems(in, fmt.Sprintf("spec.containers.%d.volumeMounts", ci))
-		if err != nil {
-			return in, err
+	// every mount has to go with its volume, otherwise the pod is not valid
+	for _, containers := range []string{"initContainers", "containers", "ephemeralContainers"} {
+		for ci := range gjson.Get(in, "spec."+containers).Array() {
+			in, err = deleteNamedItems(in, fmt.Sprintf("spec.%s.%d.volumeMounts", containers, ci), tokenVolumes)
+			if err != nil {
+				return in, err
+			}
 		}
 	}
 	in, _ = sjson.Delete(in, "spec.serviceAccount") //Deprecated: Use serviceAccountName instead
@@ -126,13 +130,22 @@ func neatServiceAccount(in string) (string, error) {
 	return in, nil
 }
 
-// deleteTokenItems removes the service account token volumes, or their mounts, from the list at listPath
-func deleteTokenItems(in string, listPath string) (string, error) {
+// isTokenVolume tells if a volume was added by the ServiceAccount admission controller
+func isTokenVolume(volume gjson.Result) bool {
+	name := volume.Get("name").String()
+	if strings.HasPrefix(name, "default-token-") { // up to Kubernetes 1.20
+		return true
+	}
+	return strings.HasPrefix(name, "kube-api-access-") && volume.Get("projected.sources.#.serviceAccountToken|0").Exists()
+}
+
+// deleteNamedItems removes the items with the given names from the list at listPath
+func deleteNamedItems(in string, listPath string, names map[string]bool) (string, error) {
 	var err error
 	items := gjson.Get(in, listPath).Array()
 	// go backwards, since deleting an item changes the index of the items after it
 	for i := len(items) - 1; i >= 0; i-- {
-		if !strings.HasPrefix(items[i].Get("name").String(), "default-token-") {
+		if !names[items[i].Get("name").String()] {
 			continue
 		}
 		in, err = sjson.Delete(in, fmt.Sprintf("%s.%d", listPath, i))
