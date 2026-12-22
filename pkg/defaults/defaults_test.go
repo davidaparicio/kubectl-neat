@@ -435,3 +435,39 @@ func TestNeatDefault(t *testing.T) {
 		}
 	}
 }
+
+// TestDeleteDefaultsDependent checks that a deletion is skipped if it changes the object
+func TestDeleteDefaultsDependent(t *testing.T) {
+	job := func(spec string) string {
+		return `{"apiVersion":"batch/v1","kind":"Job","metadata":{"name":"a"},"spec":{` + spec + `"backoffLimit":3}}`
+	}
+	cases := []struct {
+		title  string
+		data   string
+		paths  []string
+		expect string
+	}{
+		{
+			title:  "defaults together",
+			data:   job(`"completions":1,"parallelism":1,`),
+			paths:  []string{"spec.completions", "spec.parallelism"},
+			expect: job(""),
+		},
+		{
+			title:  "one of the paths makes a difference",
+			data:   job(`"completions":3,"parallelism":1,`),
+			paths:  []string{"spec.completions", "spec.parallelism"},
+			expect: job(`"completions":3,`),
+		},
+	}
+	for _, c := range cases {
+		have, err := deleteDefaults(c.data, c.paths)
+		if err != nil {
+			t.Errorf("error in deleteDefaults for case '%s': %v", c.title, err)
+			continue
+		}
+		if equal, err := testutil.JSONEqual(have, c.expect); err != nil || !equal {
+			t.Errorf("test case '%s' failed (%v). want: '%s' have: '%s'", c.title, err, c.expect, have)
+		}
+	}
+}

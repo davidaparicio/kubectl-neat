@@ -64,6 +64,11 @@ func Neat(in string) (string, error) {
 		}
 	}
 
+	draft, err = neatPodTemplate(draft)
+	if err != nil {
+		return draft, fmt.Errorf("error in neatPodTemplate : %v", err)
+	}
+
 	// general neating
 	draft, err = neatMetadata(draft)
 	if err != nil {
@@ -127,6 +132,29 @@ func neatServiceAccount(in string) (string, error) {
 	}
 	in, _ = sjson.Delete(in, "spec.serviceAccount") //Deprecated: Use serviceAccountName instead
 
+	return in, nil
+}
+
+// neatPodTemplate removes what the api server adds to the templates of workloads, other than default values
+func neatPodTemplate(in string) (string, error) {
+	var err error
+	for _, path := range []string{"spec.template", "spec.jobTemplate", "spec.jobTemplate.spec.template"} {
+		template := gjson.Get(in, path)
+		if created := template.Get("metadata.creationTimestamp"); created.Exists() && created.Type == gjson.Null {
+			in, err = sjson.Delete(in, path+".metadata.creationTimestamp")
+			if err != nil {
+				return in, err
+			}
+		}
+		// Deprecated: a copy of serviceAccountName
+		account := template.Get("spec.serviceAccount")
+		if template.Get("spec.containers").IsArray() && account.Exists() && account.String() == template.Get("spec.serviceAccountName").String() {
+			in, err = sjson.Delete(in, path+".spec.serviceAccount")
+			if err != nil {
+				return in, err
+			}
+		}
+	}
 	return in, nil
 }
 
@@ -209,7 +237,7 @@ func findRemovableEmpties(cur gjson.Result, path string, name string, res *[]str
 func isRemovableWhenEmpty(parent gjson.Result, parentName string, key string) bool {
 	switch key {
 	case "metadata":
-		return parentName == "" || parentName == "template"
+		return parentName == "" || parentName == "template" || parentName == "jobTemplate"
 	case "labels", "annotations":
 		return parentName == "metadata"
 	case "resources", "volumeMounts":
@@ -218,7 +246,9 @@ func isRemovableWhenEmpty(parent gjson.Result, parentName string, key string) bo
 		return isContainerList(parentName) || parent.Get("containers").IsArray()
 	case "volumes":
 		return parent.Get("containers").IsArray()
-	case "strategy", "updateStrategy":
+	case "rollingUpdate":
+		return parentName == "strategy" || parentName == "updateStrategy"
+	case "strategy", "updateStrategy", "persistentVolumeClaimRetentionPolicy":
 		return parent.Get("template").IsObject()
 	}
 	return false

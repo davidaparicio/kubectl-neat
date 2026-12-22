@@ -74,6 +74,8 @@ Besides general tidying for status, metadata, and empty fields, kubectl-neat pri
 
 For de-defaulting Kubernetes' object model, we invoke the same code that Kubernetes would have, and see what default values were assigned. If these observed values look like the ones we have in the incoming spec, we conclude they are default. If they weren't, and the user manually set a field to it's default value, it's not a bad thing to remove it anyway.
 
+This applies to the core kinds (such as Pod, Service and PersistentVolumeClaim), to the workloads in `apps/v1` (Deployment, StatefulSet, DaemonSet and ReplicaSet) and to Job and CronJob. Other kinds keep their default values.
+
 ## Common mutating controllers
 
 Here are the [recommended](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/#what-does-each-admission-controller-do) admission controllers, and their relation to kubectl-neat:

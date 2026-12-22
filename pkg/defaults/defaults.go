@@ -1,6 +1,7 @@
 package defaults
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 
@@ -12,7 +13,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/scheme"
-	apisv1 "k8s.io/kubernetes/pkg/apis/core/v1"
+	appsv1 "k8s.io/kubernetes/pkg/apis/apps/v1"
+	batchv1 "k8s.io/kubernetes/pkg/apis/batch/v1"
+	corev1 "k8s.io/kubernetes/pkg/apis/core/v1"
 )
 
 // NeatDefaults gets a json document representing a Kubernetes resource, and removes all fields with default values.
@@ -48,15 +51,42 @@ func NeatDefaults(in string) (string, error) {
 			pathsToDelete = append(pathsToDelete, f.path)
 		}
 	}
-	for _, path := range pathsToDelete {
-		draft, err := sjson.Delete(in, path)
-		if err != nil {
-			log.Error(fmt.Errorf("error deleting default '%s' : %v", path, err))
-			continue
-		}
-		in = draft
+	return deleteDefaults(in, pathsToDelete)
+}
+
+// deleteDefaults deletes the given paths, as long as Kubernetes would still see the same object.
+// Each path is known to be a default on its own, but defaults can depend on each other. If deleting all of them
+// changes the object, then they are deleted one by one, leaving out those that make a difference.
+func deleteDefaults(in string, paths []string) (string, error) {
+	if len(paths) == 0 {
+		return in, nil
 	}
-	return in, nil
+	want, err := withDefaults(in)
+	if err != nil {
+		return "", err
+	}
+	out := in
+	for _, path := range paths {
+		out, err = sjson.Delete(out, path)
+		if err != nil {
+			return "", fmt.Errorf("error deleting default '%s' : %v", path, err)
+		}
+	}
+	if have, err := withDefaults(out); err == nil && bytes.Equal(have, want) {
+		return out, nil
+	}
+
+	out = in
+	for _, path := range paths {
+		draft, err := sjson.Delete(out, path)
+		if err != nil {
+			return "", fmt.Errorf("error deleting default '%s' : %v", path, err)
+		}
+		if have, err := withDefaults(draft); err == nil && bytes.Equal(have, want) {
+			out = draft
+		}
+	}
+	return out, nil
 }
 
 // field is a scalar value of an object, along with its gjson path
@@ -95,7 +125,11 @@ var decoder runtime.Decoder
 
 func init() {
 	myscheme = runtime.NewScheme()
-	_ = apisv1.AddToScheme(myscheme)
+	for _, add := range []func(*runtime.Scheme) error{corev1.AddToScheme, appsv1.AddToScheme, batchv1.AddToScheme} {
+		if err := add(myscheme); err != nil {
+			panic(err)
+		}
+	}
 	decoder = scheme.Codecs.UniversalDeserializer()
 }
 
@@ -117,9 +151,18 @@ func computeDefault(path string, objJSON string) (gjson.Result, error) {
 	if err != nil {
 		return gjson.Result{}, fmt.Errorf("error deleting path to default '%s' : %v", path, err)
 	}
-	candidate, _, err := decoder.Decode([]byte(candidateJSON), nil, nil)
+	resJSON, err := withDefaults(candidateJSON)
 	if err != nil {
-		return gjson.Result{}, fmt.Errorf("error decoding into kubernetes object : %v", err)
+		return gjson.Result{}, err
+	}
+	return gjson.GetBytes(resJSON, path), nil
+}
+
+// withDefaults returns the json of 'objJSON' after Kubernetes fills in the default values
+func withDefaults(objJSON string) ([]byte, error) {
+	candidate, _, err := decoder.Decode([]byte(objJSON), nil, nil)
+	if err != nil {
+		return nil, fmt.Errorf("error decoding into kubernetes object : %v", err)
 	}
 
 	// why this doesn't work?
@@ -128,7 +171,7 @@ func computeDefault(path string, objJSON string) (gjson.Result, error) {
 
 	resJSON, err := json.Marshal(candidate)
 	if err != nil {
-		return gjson.Result{}, fmt.Errorf("error marshaling kubernetes object : %v", err)
+		return nil, fmt.Errorf("error marshaling kubernetes object : %v", err)
 	}
-	return gjson.GetBytes(resJSON, path), nil
+	return resJSON, nil
 }
