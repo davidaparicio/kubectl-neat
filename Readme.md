@@ -85,7 +85,7 @@ controller | description | neat
 ---|---|---
 NamespaceLifecycle | rejects operations on resources in namespaces being deleted | ignore
 LimitRanger | set default values for resource requests and limits | ignore
-ServiceAccount | set default service account and assign token | Remove `default-token-*` volumes. Remove deprecated `spec.serviceAccount`
+ServiceAccount | set default service account and assign token | Remove `default-token-*` and `kube-api-access-*` volumes and their mounts. Remove deprecated `spec.serviceAccount`
 TaintNodesByCondition | automatically taint a node based on node conditions | TODO
 Priority | validate priority class and add it's value | ignore
 DefaultTolerationSeconds | configure pods to temporarily tolarate notready and unreachable taints | TODO
