@@ -37,6 +37,8 @@ jobs:
         run: |
           GOBIN="$RUNNER_TEMP/krew" go install sigs.k8s.io/krew/cmd/krew@v0.5.0
           mv "$RUNNER_TEMP/krew/krew" "$RUNNER_TEMP/krew/kubectl-krew"
+          # krew refuses to remove a plugin without its index
+          "$RUNNER_TEMP/krew/kubectl-krew" update
           echo "$RUNNER_TEMP/krew" >> "$GITHUB_PATH"
           echo "$HOME/.krew/bin" >> "$GITHUB_PATH"
       - name: Create a cluster
