@@ -25,25 +25,8 @@ func Neat(in string) (string, error) {
 
 	kind := gjson.Get(in, "kind").String()
 
-	// handle list
-	if kind == "List" {
-		items := gjson.Get(draft, "items").Array()
-		for i, item := range items {
-			itemNeat, err := Neat(item.String())
-			if err != nil {
-				continue
-			}
-			draft, err = sjson.SetRaw(draft, fmt.Sprintf("items.%d", i), itemNeat)
-			if err != nil {
-				continue
-			}
-		}
-		// general neating
-		draft, err = neatMetadata(draft)
-		if err != nil {
-			return draft, fmt.Errorf("error in neatMetadata : %v", err)
-		}
-		return draft, nil
+	if isList(in) {
+		return neatList(in)
 	}
 
 	// defaults neating
@@ -87,6 +70,78 @@ func Neat(in string) (string, error) {
 		return draft, fmt.Errorf("error in neatEmpty : %v", err)
 	}
 
+	return draft, nil
+}
+
+// isList tells if the input is a List, or a list of a single kind such as PodList
+func isList(in string) bool {
+	kind := gjson.Get(in, "kind").String()
+	if kind == "List" {
+		return true
+	}
+	// lists don't have a name, but a custom resource whose kind happens to end with List does
+	return strings.HasSuffix(kind, "List") && gjson.Get(in, "items").IsArray() && !gjson.Get(in, "metadata.name").Exists()
+}
+
+// neatList neats every item of a list, and the list itself
+func neatList(in string) (string, error) {
+	var err error
+	draft := in
+	kind := gjson.Get(in, "kind").String()
+	for i, item := range gjson.Get(in, "items").Array() {
+		var itemNeat string
+		if kind == "List" {
+			itemNeat, err = Neat(item.String())
+		} else {
+			itemNeat, err = neatTypedItem(item, gjson.Get(in, "apiVersion").String(), strings.TrimSuffix(kind, "List"))
+		}
+		if err != nil {
+			title := fmt.Sprintf("item %d", i+1)
+			if name := item.Get("metadata.name").String(); name != "" {
+				title += fmt.Sprintf(" (%s)", name)
+			}
+			return draft, fmt.Errorf("%s: %w", title, err)
+		}
+		draft, err = sjson.SetRaw(draft, fmt.Sprintf("items.%d", i), itemNeat)
+		if err != nil {
+			return draft, fmt.Errorf("error setting item %d : %v", i+1, err)
+		}
+	}
+	if kind != "List" {
+		// it only has details of the request, such as resourceVersion and continue
+		return sjson.Delete(draft, "metadata")
+	}
+	draft, err = neatMetadata(draft)
+	if err != nil {
+		return draft, fmt.Errorf("error in neatMetadata : %v", err)
+	}
+	return draft, nil
+}
+
+// neatTypedItem neats an item of a list of a single kind.
+// The api server leaves apiVersion and kind out of these items, so they are added only while neating.
+func neatTypedItem(item gjson.Result, apiVersion string, kind string) (string, error) {
+	var err error
+	draft := item.String()
+	if !item.IsObject() || item.Get("apiVersion").Exists() || item.Get("kind").Exists() {
+		return Neat(draft)
+	}
+	for _, f := range [][2]string{{"apiVersion", apiVersion}, {"kind", kind}} {
+		draft, err = sjson.Set(draft, f[0], f[1])
+		if err != nil {
+			return draft, fmt.Errorf("error setting %s : %v", f[0], err)
+		}
+	}
+	draft, err = Neat(draft)
+	if err != nil {
+		return draft, err
+	}
+	for _, key := range []string{"apiVersion", "kind"} {
+		draft, err = sjson.Delete(draft, key)
+		if err != nil {
+			return draft, fmt.Errorf("error deleting %s : %v", key, err)
+		}
+	}
 	return draft, nil
 }
 
