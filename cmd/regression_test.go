@@ -1,0 +1,175 @@
+package cmd
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/davidaparicio/kubectl-neat/pkg/testutil"
+)
+
+// TestNeatPreservesMeaning covers manifests whose meaning used to change when neated.
+func TestNeatPreservesMeaning(t *testing.T) {
+	pod := func(spec string) string {
+		return `{"apiVersion":"v1","kind":"Pod","metadata":{"name":"a"},"spec":` + spec + `}`
+	}
+	netpol := func(spec string) string {
+		return `{"apiVersion":"networking.k8s.io/v1","kind":"NetworkPolicy","metadata":{"name":"a"},"spec":` + spec + `}`
+	}
+	cases := []struct {
+		title  string
+		data   string
+		expect string // empty means unchanged
+	}{
+		{
+			title: "repeated list values",
+			data:  pod(`{"containers":[{"name":"c","image":"i:1","command":["chown","0","0"],"args":["a","a","b","b","","c","c"]}]}`),
+		},
+		{
+			title: "network policy allowing only the same namespace",
+			data:  netpol(`{"podSelector":{},"policyTypes":["Ingress"],"ingress":[{"from":[{"podSelector":{}}],"ports":[{"port":80}]}]}`),
+		},
+		{
+			title: "network policy allowing everything",
+			data:  netpol(`{"podSelector":{},"policyTypes":["Ingress"],"ingress":[{}]}`),
+		},
+		{
+			title: "emptyDir volume",
+			data:  pod(`{"containers":[{"name":"c","image":"i:1"}],"volumes":[{"name":"t","emptyDir":{}}]}`),
+		},
+		{
+			title: "empty storage class",
+			data:  `{"apiVersion":"v1","kind":"PersistentVolumeClaim","metadata":{"name":"a"},"spec":{"storageClassName":"","accessModes":["ReadWriteOnce"]}}`,
+		},
+		{
+			title:  "volumes next to several token volumes",
+			data:   pod(`{"containers":[{"name":"c","image":"i:1","volumeMounts":[{"name":"default-token-a","mountPath":"/a"},{"name":"default-token-b","mountPath":"/b"},{"name":"my","mountPath":"/my"}]}],"volumes":[{"name":"default-token-a","secret":{"secretName":"a"}},{"name":"default-token-b","secret":{"secretName":"b"}},{"name":"my","hostPath":{"path":"/my"}}]}`),
+			expect: pod(`{"containers":[{"name":"c","image":"i:1","volumeMounts":[{"name":"my","mountPath":"/my"}]}],"volumes":[{"name":"my","hostPath":{"path":"/my"}}]}`),
+		},
+		{
+			title:  "list left empty by token removal",
+			data:   pod(`{"containers":[{"name":"c","image":"i:1","resources":{},"volumeMounts":[{"name":"default-token-a","mountPath":"/a"}]}],"securityContext":{},"volumes":[{"name":"default-token-a","secret":{"secretName":"a"}}]}`),
+			expect: pod(`{"containers":[{"name":"c","image":"i:1"}]}`),
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.title, func(t *testing.T) {
+			if c.expect == "" {
+				c.expect = c.data
+			}
+			have, err := Neat(c.data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if equal, err := testutil.JSONEqual(have, c.expect); err != nil || !equal {
+				t.Errorf("err: %v\nwant: %s\nhave: %s", err, c.expect, have)
+			}
+		})
+	}
+}
+
+func TestNeatInvalidJSON(t *testing.T) {
+	for _, in := range []string{"{", "{abc", `{"a": "a long value that is never closed`} {
+		if _, err := NeatYAMLOrJSON([]byte(in), "same"); err == nil {
+			t.Errorf("expected an error for %q", in)
+		}
+	}
+}
+
+func TestNeatMultipleDocuments(t *testing.T) {
+	doc := func(name string) string { return "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: " + name + "\n" }
+	script := "apiVersion: v1\ndata:\n  s: |\n    a\n    ---\n    b\nkind: ConfigMap\nmetadata:\n  name: s\n"
+	jsonDoc := func(name string) string {
+		return `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"` + name + `"}}`
+	}
+	cases := []struct{ title, in, format, expect string }{
+		{"two documents", doc("a") + "---\n" + doc("b"), "same", doc("a") + "---\n" + doc("b")},
+		{"empty documents", "---\n# note\n---\n" + doc("a") + "---\n\n---\n" + doc("b") + "---\n", "yaml", doc("a") + "---\n" + doc("b")},
+		{"commented separator and CRLF", strings.ReplaceAll(doc("a")+"--- # next\n"+doc("b"), "\n", "\r\n"), "same", doc("a") + "---\n" + doc("b")},
+		{"directive and end marker", "%YAML 1.1\n---\n" + doc("a") + "...\n---\n" + doc("b"), "same", doc("a") + "---\n" + doc("b")},
+		{"separator inside a string", script, "same", script},
+		{"to json", doc("a") + "---\n" + doc("b"), "json", jsonDoc("a") + "\n" + jsonDoc("b")},
+	}
+	for _, c := range cases {
+		t.Run(c.title, func(t *testing.T) {
+			have, err := NeatYAMLOrJSON([]byte(c.in), c.format)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(have) != c.expect {
+				t.Errorf("want:\n%s\nhave:\n%s", c.expect, have)
+			}
+		})
+	}
+	if _, err := NeatYAMLOrJSON([]byte(doc("a")+"---\n\t: bad\n"), "same"); err == nil {
+		t.Error("expected an error when a later document is invalid")
+	}
+}
+
+// TestGetCmdLine runs 'get' through the real command line parsing, with a kubectl that records its arguments.
+func TestGetCmdLine(t *testing.T) {
+	dir := t.TempDir()
+	argsFile := filepath.Join(dir, "args")
+	fake := filepath.Join(dir, "kubectl")
+	script := `#!/bin/sh
+printf '%s|' "$@" >"` + argsFile + `"
+echo "Warning: deprecated" >&2
+case "$*" in *missing*) echo "Error from server (NotFound)" >&2; exit 1;; esac
+echo '{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"a"}}'
+`
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldKubectl := kubectl
+	kubectl = fake
+	t.Cleanup(func() { kubectl = oldKubectl })
+
+	cases := []struct {
+		args    string
+		kubectl string
+		out     string // prefix of stdout
+		stderr  string
+		fails   bool
+	}{
+		{args: "get pods -n prod -l app=x --context staging", kubectl: "get|-o|json|pods|-n|prod|-l|app=x|--context|staging|", out: "apiVersion", stderr: "Warning"},
+		{args: "get pods --namespace=prod -o json", kubectl: "get|-o|json|pods|--namespace=prod|", out: "{"},
+		{args: "get pods -ojson", kubectl: "get|-o|json|pods|", out: "{"},
+		{args: "get -o json -- pods -n prod", kubectl: "get|-o|json|pods|-n|prod|", out: "{"},
+		{args: "get --output=json -- pods", kubectl: "get|-o|json|pods|", out: "{"},
+		{args: "get -- pods -n prod", kubectl: "get|-o|json|pods|-n|prod|", out: "apiVersion"},
+		{args: "get -- pods -ojson", kubectl: "get|-o|json|pods|-ojson|", out: "{"},
+		{args: "get -- pods --output=json", kubectl: "get|-o|json|pods|--output=json|", out: "{"},
+		{args: "get -- pods -oyaml", kubectl: "get|-o|json|pods|-oyaml|", out: "apiVersion"},
+		{args: "get -o yaml -- pods -o json", kubectl: "get|-o|json|pods|-o|json|", out: "apiVersion"},
+		{args: "get -- configmap json", kubectl: "get|-o|json|configmap|json|", out: "apiVersion"},
+		{args: "get -- pods missing", kubectl: "get|-o|json|pods|missing|", stderr: "NotFound", fails: true},
+		{args: "get pods -o wide", fails: true},
+		{args: "get pods -o", fails: true},
+		{args: "get --help", out: "Usage"},
+	}
+	for _, c := range cases {
+		t.Run(c.args, func(t *testing.T) {
+			_ = os.Remove(argsFile)
+			stdout, stderr := new(bytes.Buffer), new(bytes.Buffer)
+			rootCmd.SetOut(stdout)
+			rootCmd.SetErr(stderr)
+			rootCmd.SetArgs(strings.Fields(c.args))
+			err := rootCmd.Execute()
+			if (err != nil) != c.fails {
+				t.Errorf("unexpected result: %v", err)
+			}
+			called, _ := os.ReadFile(argsFile)
+			if string(called) != c.kubectl {
+				t.Errorf("kubectl arguments: want %q have %q", c.kubectl, called)
+			}
+			if !strings.HasPrefix(stdout.String(), c.out) {
+				t.Errorf("stdout: want prefix %q have %q", c.out, stdout)
+			}
+			if !strings.Contains(stderr.String(), c.stderr) {
+				t.Errorf("stderr: want %q have %q", c.stderr, stderr)
+			}
+		})
+	}
+}

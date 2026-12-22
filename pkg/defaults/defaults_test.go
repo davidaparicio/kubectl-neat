@@ -103,8 +103,8 @@ func TestComputeDefault(t *testing.T) {
 		if err != nil {
 			t.Errorf("error in computeDefault for case '%s': %v", c.title, err)
 		}
-		if res != c.expect {
-			t.Errorf("test case '%s' failed. want: '%s' have: '%s'", c.title, c.expect, res)
+		if res.String() != c.expect {
+			t.Errorf("test case '%s' failed. want: '%s' have: '%s'", c.title, c.expect, res.String())
 		}
 	}
 }
@@ -113,7 +113,7 @@ func TestIsDefault(t *testing.T) {
 	cases := []struct {
 		title  string
 		path   string
-		value  interface{}
+		value  string
 		object string
 		expect bool
 	}{

@@ -41,7 +41,7 @@ There are two modes of operation that specify where to get the input document fr
 
 This is the default mode if you run just `kubectl neat`. This command accepts an optional flag `-f/--file` which specifies the file to neat. It can be a path to a local file, or `-` to read the file from stdin. If omitted, it will default to `-`. The file must be a yaml or json file and a valid Kubernetes resource.
 
-There's another optional optional flag, `-o/--output` which specifies the format for the output. If omitted it will default to the same format of the input (auto-detected).
+There's another optional optional flag, `-o/--output` which specifies the format for the output. If omitted it will default to the same format of the input (auto-detected). A yaml file can have multiple documents.
 
 Examples:
 ```bash
@@ -60,8 +60,11 @@ kubectl neat -f ./my-pod.json --output yaml
 
 This mode is invoked by calling the `get` subcommand, i.e `kubectl neat get ...`. It is a convenience to run `kubectl get` and then `kubectl neat` the output in a single command. It accepts any argument that `kubectl get` accepts and passes those arguments as is to `kubectl get`. Since it executes `kubectl`, it need to be able to find it in the path.
 
+The `--` is optional. Before it, `-o/--output` sets the output format of kubectl-neat (`yaml` or `json`) and any other flag is passed to `kubectl get`. After it, everything is passed to `kubectl get`.
+
 Examples:
 ```bash
+kubectl neat get pod mypod -n default
 kubectl neat get -- pod mypod -oyaml
 kubectl neat get -- svc -n default myservice --output json
 ```

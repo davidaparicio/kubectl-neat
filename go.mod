@@ -4,7 +4,6 @@ go 1.26.0
 
 require (
 	github.com/ghodss/yaml v1.0.0
-	github.com/jeremywohl/flatten v1.0.1
 	github.com/sirupsen/logrus v1.9.4
 	github.com/spf13/cobra v1.10.2
 	github.com/tidwall/gjson v1.19.0

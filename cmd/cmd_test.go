@@ -123,7 +123,7 @@ func TestGetCmd(t *testing.T) {
 				return strings.HasPrefix(err.Error(), "error invoking kubectl")
 			},
 			expOut: "",
-			expErr: "",
+			expErr: "invalid args",
 		},
 		{
 			args:        []string{"pods"},
@@ -173,8 +173,8 @@ func TestGetCmd(t *testing.T) {
 		if !strings.Contains(string(resStdout), tc.expOut) {
 			t.Errorf("stdout assertion: have: %s\nwant: %s\ntest case: %v", string(resStdout), tc.expOut, tc)
 		}
-		if len(resStderr) > 0 {
-			t.Errorf("stderr not empty: %s\ntest case: %v", string(resStderr), tc)
+		if !strings.Contains(string(resStderr), tc.expErr) || (tc.expErr == "" && len(resStderr) > 0) {
+			t.Errorf("stderr assertion: have: %s\nwant: %s\ntest case: %v", string(resStderr), tc.expErr, tc)
 		}
 	}
 }

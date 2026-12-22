@@ -4,7 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/jeremywohl/flatten"
+	"github.com/davidaparicio/kubectl-neat/pkg/jsonpath"
+
 	log "github.com/sirupsen/logrus"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -29,46 +30,64 @@ func NeatDefaults(in string) (string, error) {
 	}
 
 	specJSON := gjson.Get(in, "spec")
-	if !specJSON.Exists() {
+	if !specJSON.IsObject() {
 		return in, nil
 	}
-	pathsToDelete, err := flatMapJSON(specJSON.String(), "spec.")
-	if err != nil {
-		return "", fmt.Errorf("error flattening json : %v", err)
-	}
-	for k, v := range pathsToDelete {
-		isDefault, err := isDefault(k, v, in)
+	var candidates []field
+	collectFields(specJSON, "spec", &candidates)
+
+	// don't delete from 'in' while testing, because that would affect the following isDefault tests
+	var pathsToDelete []string
+	for _, f := range candidates {
+		isDefault, err := isDefault(f.path, f.value, in)
 		if err != nil {
-			log.Error(fmt.Errorf("error determining default for '%s' : %v", k, err))
+			log.Error(fmt.Errorf("error determining default for '%s' : %v", f.path, err))
 			continue
 		}
-		if !isDefault {
-			// don't want to delete from 'in' yet because that would affect the following isDefault tests
-			delete(pathsToDelete, k)
+		if isDefault {
+			pathsToDelete = append(pathsToDelete, f.path)
 		}
 	}
-	for k := range pathsToDelete {
-		in, err = sjson.Delete(in, k)
+	for _, path := range pathsToDelete {
+		draft, err := sjson.Delete(in, path)
 		if err != nil {
-			log.Error(fmt.Errorf("error deleting default '%s' : %v", k, err))
+			log.Error(fmt.Errorf("error deleting default '%s' : %v", path, err))
 			continue
 		}
+		in = draft
 	}
 	return in, nil
 }
 
-// flatMapJSON gets a json document and builds a map of all the leaf keys and their values
-func flatMapJSON(j string, prefix string) (map[string]interface{}, error) {
-	var jParsed map[string]interface{}
-	err := json.Unmarshal([]byte(j), &jParsed)
-	if err != nil {
-		return nil, fmt.Errorf("error unmarshaling: %v", err)
-	}
-	res, err := flatten.Flatten(jParsed, prefix, flatten.DotStyle)
-	if err != nil {
-		return nil, err
-	}
-	return res, nil
+// field is a scalar value of an object, along with its gjson path
+type field struct {
+	path  string
+	value string
+}
+
+// collectFields lists the object fields under 'cur' that might hold a default value, in document order.
+// Two kinds of values are left out on purpose:
+//   - scalar list elements: Kubernetes never defaults them, and deleting one to see what is computed in its place
+//     moves the next element there, which makes repeated values look like defaults.
+//   - null values: they are not something that Kubernetes computes.
+func collectFields(cur gjson.Result, path string, res *[]field) {
+	isArray := cur.IsArray()
+	index := -1
+	cur.ForEach(func(k, v gjson.Result) bool {
+		var childPath string
+		if isArray {
+			index++
+			childPath = fmt.Sprintf("%s.%d", path, index)
+		} else {
+			childPath = jsonpath.Join(path, k.String())
+		}
+		if v.IsObject() || v.IsArray() {
+			collectFields(v, childPath, res)
+		} else if !isArray && v.Type != gjson.Null {
+			*res = append(*res, field{path: childPath, value: v.String()})
+		}
+		return true
+	})
 }
 
 var myscheme *runtime.Scheme
@@ -81,24 +100,26 @@ func init() {
 }
 
 // isDefault determins if the observed 'value' of the 'path' (gjson path) to field  in 'objJSON' is a default value
-func isDefault(path string, value interface{}, objJSON string) (bool, error) {
+func isDefault(path string, value string, objJSON string) (bool, error) {
 	computed, err := computeDefault(path, objJSON)
 	if err != nil {
 		return false, fmt.Errorf("error computing default for '%s' : %v", path, err)
 	}
-	expect := fmt.Sprintf("%v", value)
-	return computed == expect, nil
+	// a missing field is not the same as an empty one: for example, 'storageClassName: ""' disables
+	// dynamic provisioning, while leaving it out selects the default storage class
+	return computed.Exists() && computed.String() == value, nil
 }
 
 // computeDefault returns the default value for the 'path' (gjson path) to field in 'objJSON'
-func computeDefault(path string, objJSON string) (string, error) {
+// the result doesn't exist if the field has no default
+func computeDefault(path string, objJSON string) (gjson.Result, error) {
 	candidateJSON, err := sjson.Delete(objJSON, path)
 	if err != nil {
-		return "", fmt.Errorf("error deleting path to default '%s' : %v", path, err)
+		return gjson.Result{}, fmt.Errorf("error deleting path to default '%s' : %v", path, err)
 	}
 	candidate, _, err := decoder.Decode([]byte(candidateJSON), nil, nil)
 	if err != nil {
-		return "", fmt.Errorf("error decoding into kubernetes object : %v", err)
+		return gjson.Result{}, fmt.Errorf("error decoding into kubernetes object : %v", err)
 	}
 
 	// why this doesn't work?
@@ -107,8 +128,7 @@ func computeDefault(path string, objJSON string) (string, error) {
 
 	resJSON, err := json.Marshal(candidate)
 	if err != nil {
-		return "", fmt.Errorf("error marshaling kubernetes object : %v", err)
+		return gjson.Result{}, fmt.Errorf("error marshaling kubernetes object : %v", err)
 	}
-	defaultValue := gjson.Get(string(resJSON), path).String()
-	return defaultValue, nil
+	return gjson.GetBytes(resJSON, path), nil
 }
