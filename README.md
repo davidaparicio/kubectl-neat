@@ -1,6 +1,6 @@
 # kubectl-neat
 
-Remove clutter from Kubernetes manifests to make them more readable. This project is maintained, after the fork from [itaysk]([https://x.com/itaysk](https://github.com/itaysk/kubectl-neat)).
+Remove clutter from Kubernetes manifests to make them more readable. This project is maintained, after the fork from [itaysk](https://github.com/itaysk/kubectl-neat).
 
 ## Demo
 
