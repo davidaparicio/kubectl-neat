@@ -3,7 +3,7 @@ package defaults
 import (
 	"testing"
 
-	"github.com/davidaparicio/kubectl-neat/pkg/testutil"
+	"github.com/davidaparicio/kubectl-neat/v2/pkg/testutil"
 )
 
 func TestComputeDefault(t *testing.T) {

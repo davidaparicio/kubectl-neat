@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/davidaparicio/kubectl-neat/pkg/testutil"
+	"github.com/davidaparicio/kubectl-neat/v2/pkg/testutil"
 )
 
 // TestNeatPreservesMeaning covers manifests whose meaning used to change when neated.

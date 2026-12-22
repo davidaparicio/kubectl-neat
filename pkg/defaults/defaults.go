@@ -8,7 +8,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/davidaparicio/kubectl-neat/pkg/jsonpath"
+	"github.com/davidaparicio/kubectl-neat/v2/pkg/jsonpath"
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"

@@ -1,4 +1,6 @@
 version: 2
+# the archives and the binary are named after this. Without it, the name could come from the end of the module path, "v2"
+project_name: kubectl-neat
 builds:
 - main: ./main.go
   env:
@@ -11,7 +13,7 @@ builds:
     - amd64
     - arm64
   ldflags:
-    - -s -w -X github.com/davidaparicio/kubectl-neat/cmd.Version={{ .Version }}
+    - -s -w -X github.com/davidaparicio/kubectl-neat/v2/cmd.Version={{ .Version }}
 archives:
 - name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
 checksum:

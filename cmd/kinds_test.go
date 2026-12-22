@@ -3,7 +3,7 @@ package cmd
 import (
 	"testing"
 
-	"github.com/davidaparicio/kubectl-neat/pkg/testutil"
+	"github.com/davidaparicio/kubectl-neat/v2/pkg/testutil"
 )
 
 // TestNeatKinds covers the default values of kinds other than the core ones and the workloads

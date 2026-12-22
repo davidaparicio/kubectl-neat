@@ -1,4 +1,4 @@
-module github.com/davidaparicio/kubectl-neat
+module github.com/davidaparicio/kubectl-neat/v2
 
 go 1.26.0
 
