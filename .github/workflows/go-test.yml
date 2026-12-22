@@ -40,6 +40,6 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Install bats
-        run: npm install --global bats@1.14.0
+        run: npm install --global bats@1.13.0
       - name: Run e2e tests
         run: make test-e2e
