@@ -193,7 +193,10 @@ func TestNeatMultipleDocuments(t *testing.T) {
 		{"separator inside a string", script, "same", script},
 		{"end without a newline", doc("a") + "---", "same", doc("a")},
 		{"text that starts like a separator", "a: 1\n---b: 2\n", "same", "'---b': 2\na: 1\n"},
-		{"to json", doc("a") + "---\n" + doc("b"), "json", jsonDoc("a") + "\n" + jsonDoc("b")},
+		{"to json", doc("a") + "---\n" + doc("b"), "json", jsonDoc("a") + "\n" + jsonDoc("b") + "\n"},
+		{"json stream", jsonDoc("a") + jsonDoc("b") + "\n\n" + jsonDoc("c"), "same", jsonDoc("a") + "\n" + jsonDoc("b") + "\n" + jsonDoc("c") + "\n"},
+		{"json stream to yaml", jsonDoc("a") + "\n" + jsonDoc("b"), "yaml", doc("a") + "---\n" + doc("b")},
+		{"null documents", "null\n---\n" + doc("a") + "---\n~\n---\n" + doc("b"), "same", doc("a") + "---\n" + doc("b")},
 	}
 	for _, c := range cases {
 		t.Run(c.title, func(t *testing.T) {
@@ -254,7 +257,7 @@ echo '{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"a"}}'
 		{args: "get -- pods missing", kubectl: "get|-o|json|pods|missing|", stderr: "NotFound", fails: true},
 		{args: "get pods -o wide", fails: true},
 		{args: "get pods -o", fails: true},
-		{args: "get --help", out: "Usage"},
+		{args: "get --help", out: "Run kubectl get"},
 	}
 	for _, c := range cases {
 		t.Run(c.args, func(t *testing.T) {

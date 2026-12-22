@@ -64,7 +64,7 @@ There are two modes of operation that specify where to get the input document fr
 
 This is the default mode if you run just `kubectl neat`. This command accepts an optional flag `-f/--file` which specifies the file to neat. It can be a path to a local file, or `-` to read the file from stdin. If omitted, it will default to `-`, or print the help if there is no input because stdin is a terminal. The file must be a yaml or json file and a valid Kubernetes resource.
 
-There's another optional optional flag, `-o/--output` which specifies the format for the output. If omitted it will default to the same format of the input (auto-detected). A yaml file can have multiple documents.
+There's another optional optional flag, `-o/--output` which specifies the format for the output. If omitted it will default to the same format of the input (auto-detected). Any other format is an error, and so is an empty input. A file can have multiple documents, either yaml or json.
 
 Every item of a list is neated, both in a `List` and in a list of a single kind such as `PodList`. If one of them can't be neated, the command fails and names the item, without printing the others.
 

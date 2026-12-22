@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -44,6 +46,12 @@ kubectl neat -f ./my-pod.json --output yaml`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		var in, out []byte
 		var err error
+		outFormat := *outputFormat
+		if !cmd.Flag("output").Changed {
+			outFormat = "same"
+		} else if err := validateOutputFormat(outFormat); err != nil {
+			return err
+		}
 		if *inputFile == "-" {
 			stdin := cmd.InOrStdin()
 			if !cmd.Flag("file").Changed && isTerminal(stdin) {
@@ -61,10 +69,6 @@ kubectl neat -f ./my-pod.json --output yaml`,
 		}
 		// from here on errors are not about how the command was used
 		cmd.SilenceUsage = true
-		outFormat := *outputFormat
-		if !cmd.Flag("output").Changed {
-			outFormat = "same"
-		}
 		out, err = NeatYAMLOrJSON(in, outFormat)
 		if err != nil {
 			return err
@@ -72,6 +76,13 @@ kubectl neat -f ./my-pod.json --output yaml`,
 		cmd.Print(string(out))
 		return nil
 	},
+}
+
+func validateOutputFormat(format string) error {
+	if format != "yaml" && format != "json" {
+		return fmt.Errorf("invalid output format %q, must be yaml or json", format)
+	}
+	return nil
 }
 
 // isTerminal tells if a person is expected to type the input. Being a character device is not enough: so is /dev/null
@@ -83,7 +94,8 @@ var isTerminal = func(in io.Reader) bool {
 var kubectl string = "kubectl"
 
 var getCmd = &cobra.Command{
-	Use: "get",
+	Use:   "get",
+	Short: "Run kubectl get and neat its output",
 	Example: `kubectl neat get -- pod mypod -oyaml
 kubectl neat get -- svc -n default myservice --output json`,
 	// kubectl get's flags are unknown to us, and cobra would silently drop them. so take everything as is
@@ -108,11 +120,14 @@ kubectl neat get -- svc -n default myservice --output json`,
 		if err != nil {
 			return fmt.Errorf("error invoking kubectl as %v %v", kubectlCmd.Args, err)
 		}
+		if len(bytes.TrimSpace(kres)) == 0 {
+			return nil // nothing was found, and --ignore-not-found makes it a success
+		}
 		out, err := NeatYAMLOrJSON(kres, getArgs.output)
 		if err != nil {
 			return err
 		}
-		cmd.Println(string(out))
+		cmd.Print(string(out))
 		return nil
 	},
 }
@@ -165,8 +180,8 @@ func parseGetArgs(args []string) (getArgs, error) {
 			res.kubectl = append(res.kubectl, arg)
 			continue
 		}
-		if value != "yaml" && value != "json" {
-			return res, fmt.Errorf("invalid output format %q, must be yaml or json", value)
+		if err := validateOutputFormat(value); err != nil {
+			return res, err
 		}
 		res.output = value
 		if arg == "-o" || arg == "--output" {
@@ -234,60 +249,88 @@ func isYAMLMarker(line []byte, marker string) bool {
 	return bytes.HasPrefix(line, []byte(marker)) && (len(line) == 3 || unicode.IsSpace(rune(line[3])))
 }
 
+// splitJSON splits a stream of json documents
+func splitJSON(in []byte) ([][]byte, error) {
+	var docs [][]byte
+	decoder := json.NewDecoder(bytes.NewReader(in))
+	for {
+		var doc json.RawMessage
+		err := decoder.Decode(&doc)
+		if err == io.EOF {
+			return docs, nil
+		}
+		if err != nil {
+			err = fmt.Errorf("invalid json: %w", err)
+			if len(docs) > 0 {
+				err = fmt.Errorf("document %d: %w", len(docs)+1, err)
+			}
+			return nil, err
+		}
+		docs = append(docs, doc)
+	}
+}
+
+var errNoDocument = errors.New("there is no Kubernetes resource in the input, it is empty")
+
 // NeatYAMLOrJSON converts 'in' to json if needed, invokes neat, and converts back if needed according the the outputFormat argument: yaml/json/same
-// if 'in' has multiple yaml documents, each is neated separately
+// if 'in' has multiple documents, each is neated separately. Every document of the output ends with a newline.
 func NeatYAMLOrJSON(in []byte, outputFormat string) (out []byte, err error) {
-	if isJSON(in) {
-		return neatDocument(in, false, outputFormat)
+	var docs [][]byte
+	itsYaml := !isJSON(in)
+	if itsYaml {
+		docs = splitYAML(in)
+	} else {
+		docs, err = splitJSON(in)
+		if err != nil {
+			return nil, err
+		}
 	}
-	docs := splitYAML(in)
-	if len(docs) == 0 {
-		docs = [][]byte{in}
-	}
-	separator := "---\n"
-	if outputFormat == "json" {
-		separator = "\n"
-	}
+	toYaml := outputFormat == "yaml" || (outputFormat == "same" && itsYaml)
 	for i, doc := range docs {
-		neat, err := neatDocument(doc, true, outputFormat)
+		neat, err := neatDocument(doc, itsYaml, toYaml)
 		if err != nil {
 			if len(docs) > 1 {
 				err = fmt.Errorf("document %d: %w", i+1, err)
 			}
 			return nil, err
 		}
-		if i > 0 {
-			out = append(out, separator...)
+		if neat == nil {
+			continue
+		}
+		if toYaml && len(out) > 0 {
+			out = append(out, "---\n"...)
 		}
 		out = append(out, neat...)
+	}
+	if len(out) == 0 {
+		return nil, errNoDocument
 	}
 	return out, nil
 }
 
-func neatDocument(in []byte, itsYaml bool, outputFormat string) (out []byte, err error) {
-	var injson, outjson string
+// neatDocument neats a single document. The result is nil if the document is null
+func neatDocument(in []byte, itsYaml bool, toYaml bool) (out []byte, err error) {
 	if itsYaml {
-		injsonbytes, err := yaml.YAMLToJSON(in)
+		in, err = yaml.YAMLToJSON(in)
 		if err != nil {
 			return nil, fmt.Errorf("error converting from yaml to json : %v", err)
 		}
-		injson = string(injsonbytes)
-	} else {
-		injson = string(in)
+	}
+	if string(in) == "null" {
+		return nil, nil
 	}
 
-	outjson, err = Neat(injson)
+	outjson, err := Neat(string(in))
 	if err != nil {
 		return nil, fmt.Errorf("error neating : %v", err)
 	}
-
-	if outputFormat == "yaml" || (outputFormat == "same" && itsYaml) {
-		out, err = yaml.JSONToYAML([]byte(outjson))
-		if err != nil {
-			return nil, fmt.Errorf("error converting from json to yaml : %v", err)
-		}
-	} else {
-		out = []byte(outjson)
+	if !toYaml {
+		return []byte(outjson + "\n"), nil
 	}
-	return
+	// this ends with a newline already. any others are part of the last value, so they can't be trimmed
+	out, err = yaml.JSONToYAML([]byte(outjson))
+	if err != nil {
+		return nil, fmt.Errorf("error converting from json to yaml : %v", err)
+	}
+	return out, nil
 }
