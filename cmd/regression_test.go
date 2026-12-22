@@ -90,6 +90,19 @@ func TestNeatPreservesMeaning(t *testing.T) {
 			data:  pod(`{"containers":[{"name":"c","image":"i:1"}],"tolerations":[{"key":"node.kubernetes.io/not-ready","operator":"Exists","effect":"NoExecute","tolerationSeconds":300},{"key":"node.kubernetes.io/not-ready","operator":"Exists"}]}`),
 		},
 		{
+			title:  "default toleration next to one with another effect",
+			data:   pod(`{"containers":[{"name":"c","image":"i:1"}],"tolerations":[{"key":"node.kubernetes.io/not-ready","operator":"Exists","effect":"NoExecute","tolerationSeconds":300},{"key":"node.kubernetes.io/not-ready","operator":"Exists","effect":"NoSchedule"}]}`),
+			expect: pod(`{"containers":[{"name":"c","image":"i:1"}],"tolerations":[{"key":"node.kubernetes.io/not-ready","operator":"Exists","effect":"NoSchedule"}]}`),
+		},
+		{
+			title: "service account of a custom resource that isn't a copy of serviceAccountName",
+			data:  `{"apiVersion":"example.com/v1","kind":"Runner","metadata":{"name":"a"},"spec":{"template":{"spec":{"serviceAccount":"sa","containers":[{"name":"c"}]}}}}`,
+		},
+		{
+			title: "service account of a custom resource whose template isn't of pods",
+			data:  `{"apiVersion":"example.com/v1","kind":"Runner","metadata":{"name":"a"},"spec":{"template":{"spec":{"serviceAccount":"sa","serviceAccountName":"sa"}}}}`,
+		},
+		{
 			title: "default tolerations in a pod template",
 			data:  `{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"a"},"spec":{"selector":{"matchLabels":{"app":"a"}},"template":{"metadata":{"labels":{"app":"a"}},"spec":{"containers":[{"name":"c","image":"i:1"}],"tolerations":[{"key":"node.kubernetes.io/not-ready","operator":"Exists","effect":"NoExecute","tolerationSeconds":300},{"key":"node.kubernetes.io/unreachable","operator":"Exists","effect":"NoExecute","tolerationSeconds":300}]}}}}`,
 		},
@@ -176,6 +189,8 @@ func TestNeatMultipleDocuments(t *testing.T) {
 		{"commented separator and CRLF", strings.ReplaceAll(doc("a")+"--- # next\n"+doc("b"), "\n", "\r\n"), "same", doc("a") + "---\n" + doc("b")},
 		{"directive and end marker", "%YAML 1.1\n---\n" + doc("a") + "...\n---\n" + doc("b"), "same", doc("a") + "---\n" + doc("b")},
 		{"separator inside a string", script, "same", script},
+		{"end without a newline", doc("a") + "---", "same", doc("a")},
+		{"text that starts like a separator", "a: 1\n---b: 2\n", "same", "'---b': 2\na: 1\n"},
 		{"to json", doc("a") + "---\n" + doc("b"), "json", jsonDoc("a") + "\n" + jsonDoc("b")},
 	}
 	for _, c := range cases {
@@ -189,8 +204,11 @@ func TestNeatMultipleDocuments(t *testing.T) {
 			}
 		})
 	}
-	if _, err := NeatYAMLOrJSON([]byte(doc("a")+"---\n\t: bad\n"), "same"); err == nil {
-		t.Error("expected an error when a later document is invalid")
+	if _, err := NeatYAMLOrJSON([]byte(doc("a")+"---\n\t: bad\n"), "same"); err == nil || !strings.HasPrefix(err.Error(), "document 2: ") {
+		t.Errorf("expected an error that tells which document is invalid, have: %v", err)
+	}
+	if _, err := NeatYAMLOrJSON([]byte("\t: bad\n"), "same"); err == nil || strings.HasPrefix(err.Error(), "document") {
+		t.Errorf("expected an error without a document number for a single document, have: %v", err)
 	}
 }
 
@@ -222,6 +240,7 @@ echo '{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"a"}}'
 		{args: "get pods -n prod -l app=x --context staging", kubectl: "get|-o|json|pods|-n|prod|-l|app=x|--context|staging|", out: "apiVersion", stderr: "Warning"},
 		{args: "get pods --namespace=prod -o json", kubectl: "get|-o|json|pods|--namespace=prod|", out: "{"},
 		{args: "get pods -ojson", kubectl: "get|-o|json|pods|", out: "{"},
+		{args: "get --output json pods", kubectl: "get|-o|json|pods|", out: "{"},
 		{args: "get -o json -- pods -n prod", kubectl: "get|-o|json|pods|-n|prod|", out: "{"},
 		{args: "get --output=json -- pods", kubectl: "get|-o|json|pods|", out: "{"},
 		{args: "get -- pods -n prod", kubectl: "get|-o|json|pods|-n|prod|", out: "apiVersion"},

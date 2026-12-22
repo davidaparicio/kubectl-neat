@@ -205,6 +205,20 @@ func TestIsDefault(t *testing.T) {
 			value:  "/dev/termination-log",
 			expect: true,
 		},
+		{
+			title:  "value that isn't the default",
+			path:   "spec.restartPolicy",
+			object: `{"apiVersion":"v1","kind":"Pod","spec":{"restartPolicy":"Never","containers":[{"name":"c","image":"foo:bar"}]}}`,
+			value:  "Never",
+			expect: false,
+		},
+		{
+			title:  "empty value of a field without a default",
+			path:   "spec.storageClassName",
+			object: `{"apiVersion":"v1","kind":"PersistentVolumeClaim","spec":{"storageClassName":""}}`,
+			value:  "",
+			expect: false,
+		},
 	}
 	for _, c := range cases {
 		res, err := isDefault(c.path, c.value, c.object)

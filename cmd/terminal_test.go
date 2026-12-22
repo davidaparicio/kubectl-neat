@@ -31,18 +31,14 @@ func TestInteractive(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.title, func(t *testing.T) {
-			// flags keep their state between executions
-			for _, name := range []string{"file", "output"} {
-				flag := rootCmd.Flag(name)
-				_ = flag.Value.Set(flag.DefValue)
-				flag.Changed = false
-			}
+			resetRootFlags(t)
 			isTerminal = func(io.Reader) bool { return c.terminal }
 			stdout := new(bytes.Buffer)
 			rootCmd.SetIn(strings.NewReader(pod))
 			rootCmd.SetOut(stdout)
 			rootCmd.SetErr(new(bytes.Buffer))
-			rootCmd.SetArgs(c.args)
+			// cobra takes nil as the arguments of the test binary
+			rootCmd.SetArgs(append([]string{}, c.args...))
 			if err := rootCmd.Execute(); err != nil {
 				t.Fatal(err)
 			}
