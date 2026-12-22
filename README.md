@@ -4,6 +4,10 @@ Remove clutter from Kubernetes manifests to make them more readable. This projec
 
 ## Demo
 
+![A terminal session: a 12-line Pod manifest comes back from Kubernetes as 140 lines, and kubectl neat reduces it to 16](./demo/demo.gif)
+
+To play it in your own terminal, run `asciinema play demo/demo.cast` from a clone of this repository, with [asciinema](https://asciinema.org/) installed.
+
 Here is a result of a `kubectl get pod -o yaml` for a simple Pod. The lines marked in red are considered redundant and will be removed from the output by kubectl-neat.
 
 ![demo](./demo.png)
