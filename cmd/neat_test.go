@@ -41,6 +41,26 @@ func TestNeatMetadata(t *testing.T) {
 			}`,
 		},
 		{
+			title: "generated name, finalizers and owners",
+			data: `{
+				"metadata": {
+					"generateName": "myjob-",
+					"finalizers": ["example.com/cleanup"],
+					"ownerReferences": [{"apiVersion": "batch/v1", "kind": "CronJob", "name": "cron", "uid": "e8330f3c", "controller": true, "blockOwnerDeletion": true}],
+					"generation": 2,
+					"managedFields": [{"manager": "kubectl"}],
+					"uid": "f8330f3c"
+				}
+			}`,
+			expect: `{
+				"metadata": {
+					"generateName": "myjob-",
+					"finalizers": ["example.com/cleanup"],
+					"ownerReferences": [{"apiVersion": "batch/v1", "kind": "CronJob", "name": "cron", "uid": "e8330f3c", "controller": true, "blockOwnerDeletion": true}]
+				}
+			}`,
+		},
+		{
 			title: "annotations with apply",
 			data: `{
 				"metadata": {

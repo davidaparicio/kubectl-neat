@@ -3,6 +3,9 @@
     "kind": "PersistentVolume",
     "metadata": {
         "name": "pvc-54fad2fe-4d7b-11e9-9172-0800271788ca",
+        "finalizers": [
+            "kubernetes.io/pv-protection"
+        ],
         "annotations": {
             "hostPathProvisionerIdentity": "7de69121-4d7a-11e9-8684-0800271788ca",
             "pv.kubernetes.io/provisioned-by": "k8s.io/minikube-hostpath"
