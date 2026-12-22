@@ -62,6 +62,10 @@ func Neat(in string) (string, error) {
 		if err != nil {
 			return draft, fmt.Errorf("error in neatServiceAccount : %v", err)
 		}
+		draft, err = neatTolerations(draft)
+		if err != nil {
+			return draft, fmt.Errorf("error in neatTolerations : %v", err)
+		}
 	}
 
 	draft, err = neatPodTemplate(draft)
@@ -133,6 +137,45 @@ func neatServiceAccount(in string) (string, error) {
 	in, _ = sjson.Delete(in, "spec.serviceAccount") //Deprecated: Use serviceAccountName instead
 
 	return in, nil
+}
+
+// neatTolerations removes the tolerations that the DefaultTolerationSeconds admission controller adds to pods.
+// It adds them only when no other toleration covers the same taint, so if there is one they were set by the user.
+func neatTolerations(in string) (string, error) {
+	var err error
+	tolerations := gjson.Get(in, "spec.tolerations").Array()
+	// go backwards, since deleting an item changes the index of the items after it
+	for i := len(tolerations) - 1; i >= 0; i-- {
+		if !isDefaultToleration(tolerations[i]) || isTaintCovered(tolerations[i].Get("key").String(), tolerations) {
+			continue
+		}
+		in, err = sjson.Delete(in, fmt.Sprintf("spec.tolerations.%d", i))
+		if err != nil {
+			return in, fmt.Errorf("error deleting default toleration : %v", err)
+		}
+	}
+	return in, nil
+}
+
+// isDefaultToleration tells if a toleration is exactly like those added by the DefaultTolerationSeconds admission controller
+func isDefaultToleration(toleration gjson.Result) bool {
+	key := toleration.Get("key").String()
+	return (key == "node.kubernetes.io/not-ready" || key == "node.kubernetes.io/unreachable") &&
+		toleration.Get("operator").String() == "Exists" &&
+		toleration.Get("effect").String() == "NoExecute" &&
+		toleration.Get("tolerationSeconds").Raw == "300" &&
+		len(toleration.Map()) == 4
+}
+
+// isTaintCovered tells if any toleration, other than the default ones, is for the NoExecute taint with the given key
+func isTaintCovered(taintKey string, tolerations []gjson.Result) bool {
+	for _, t := range tolerations {
+		key, effect := t.Get("key").String(), t.Get("effect").String()
+		if !isDefaultToleration(t) && (key == taintKey || key == "") && (effect == "NoExecute" || effect == "") {
+			return true
+		}
+	}
+	return false
 }
 
 // neatPodTemplate removes what the api server adds to the templates of workloads, other than default values
@@ -244,7 +287,7 @@ func isRemovableWhenEmpty(parent gjson.Result, parentName string, key string) bo
 		return isContainerList(parentName)
 	case "securityContext":
 		return isContainerList(parentName) || parent.Get("containers").IsArray()
-	case "volumes":
+	case "volumes", "tolerations":
 		return parent.Get("containers").IsArray()
 	case "rollingUpdate":
 		return parentName == "strategy" || parentName == "updateStrategy"

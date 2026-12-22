@@ -89,7 +89,7 @@ LimitRanger | set default values for resource requests and limits | ignore
 ServiceAccount | set default service account and assign token | Remove `default-token-*` and `kube-api-access-*` volumes and their mounts. Remove deprecated `spec.serviceAccount`
 TaintNodesByCondition | automatically taint a node based on node conditions | TODO
 Priority | validate priority class and add it's value | ignore
-DefaultTolerationSeconds | configure pods to temporarily tolarate notready and unreachable taints | TODO
+DefaultTolerationSeconds | configure pods to temporarily tolarate notready and unreachable taints | Remove the default `node.kubernetes.io/not-ready` and `node.kubernetes.io/unreachable` tolerations (300 seconds) from Pods
 DefaultStorageClass | validate and set default storage class for new pvc | ignore
 StorageObjectInUseProtection | prevent deletion of pvc/pv in use by adding a finalizer | ignore
 PersistentVolumeClaimResize | enforce pvc resizing only for enabled storage classes | ignore
