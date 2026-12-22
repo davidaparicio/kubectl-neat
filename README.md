@@ -112,9 +112,9 @@ controller | description | neat
 ---|---|---
 NamespaceLifecycle | rejects operations on resources in namespaces being deleted | ignore
 LimitRanger | set default values for resource requests and limits | ignore
-ServiceAccount | set default service account and assign token | Remove `default-token-*` and `kube-api-access-*` volumes and their mounts. Remove deprecated `spec.serviceAccount`
+ServiceAccount | set default service account and assign token | From Pods, remove the token volumes (`kube-api-access-*`, or `<service account>-token-*` up to Kubernetes 1.20) and their mounts, `spec.serviceAccountName` if it's `default`, and the deprecated `spec.serviceAccount` if it's a copy of `spec.serviceAccountName`
 TaintNodesByCondition | automatically taint a node based on node conditions | TODO
-Priority | validate priority class and add it's value | ignore
+Priority | validate priority class and add it's value | Remove `priority: 0` and `preemptionPolicy: PreemptLowerPriority` from Pods
 DefaultTolerationSeconds | configure pods to temporarily tolarate notready and unreachable taints | Remove the default `node.kubernetes.io/not-ready` and `node.kubernetes.io/unreachable` tolerations (300 seconds) from Pods
 DefaultStorageClass | validate and set default storage class for new pvc | ignore
 StorageObjectInUseProtection | prevent deletion of pvc/pv in use by adding a finalizer | ignore
@@ -123,7 +123,19 @@ MutatingAdmissionWebhook | implement the mutating webhook feature | ignore
 ValidatingAdmissionWebhook | implement the validating webhook feature | ignore
 RuntimeClass | add pod overhead according to runtime class | TODO
 ResourceQuota | implement the resource qouta feature | ignore
-Kubernetes Scheduler | assign pods to nodes | Remove `spec.nodeName`
+Kubernetes Scheduler | assign pods to nodes | Remove `spec.nodeName` from Pods, [even if you set it](#fields-that-can-be-yours-or-the-systems)
 Deployment controller | roll out the pods of deployments | Remove the `deployment.kubernetes.io/revision` annotation from Deployments and ReplicaSets
+DaemonSet controller | roll out the pods of daemon sets | Remove the `deprecated.daemonset.template.generation` annotation from DaemonSets
+Job API | generate a selector for the pods of each job | Remove `spec.selector` and the `controller-uid` and `job-name` labels (with or without the `batch.kubernetes.io/` prefix) from Jobs, unless `spec.manualSelector` is set
+Service API | allocate IP addresses | Remove `spec.clusterIPs` if it only repeats `spec.clusterIP`, and `ipFamilyPolicy: SingleStack` where it's the default. [Keep the address](#fields-that-can-be-yours-or-the-systems)
+PersistentVolume controller and scheduler | bind claims to volumes | Remove the `bind-completed`, `bound-by-controller`, `storage-provisioner` and `selected-node` annotations from PersistentVolumeClaims
 Multus (network plugin) | attach pods to additional networks | Remove the `k8s.v1.cni.cncf.io/network-status` and `k8s.v1.cni.cncf.io/networks-status` annotations from Pods
 SecurityContextConstraint (OpenShift) | validate pods and set their security context | Remove the `openshift.io/scc` annotation from Pods
+
+## Fields that can be yours or the system's
+
+Some fields look the same whether you or Kubernetes set them, so check them before you apply the output of kubectl-neat:
+
+- `spec.nodeName` of a Pod is always removed, because the scheduler sets it on every Pod. If you pinned a Pod to a node with this field, add it back.
+- `spec.clusterIP` and `spec.ipFamilies` of a Service are kept, because you can choose them, and `clusterIP: None` makes the Service headless. If the address was allocated by Kubernetes, remove it to create the Service again elsewhere.
+- `spec.volumeName` of a PersistentVolumeClaim is kept, because you can use it to choose a volume. If Kubernetes chose the volume, remove it to get a new one.
