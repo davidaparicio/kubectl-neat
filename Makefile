@@ -110,5 +110,15 @@ update-deps:
 	go test ./...
 	@echo ">> Done. Review go.mod / go.sum changes before committing."
 
+# Advisories that don't apply to neat, and that have no fixed version to update to:
+#   GO-2025-3547: a race condition in kube-apiserver
+#   GO-2025-3521: the gitRepo volumes of the kubelet
+# govulncheck reports them because k8s.io/kubernetes is a single module. neat only uses its API types and defaults.
+VULN_IGNORE = GO-2025-3547 GO-2025-3521
+GOVULNCHECK = go run golang.org/x/vuln/cmd/govulncheck@v1.11.0
+
+vuln: SHELL := /bin/bash
 vuln:
-	go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+	set -o pipefail; $(GOVULNCHECK) -format json $(VULNFLAGS) ./... \
+		| jq --arg ignore '$(VULN_IGNORE)' 'select(.finding.osv | IN($$ignore | split(" ")[]) | not)' \
+		| $(GOVULNCHECK) -mode convert
