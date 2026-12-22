@@ -98,3 +98,4 @@ ValidatingAdmissionWebhook | implement the validating webhook feature | ignore
 RuntimeClass | add pod overhead according to runtime class | TODO
 ResourceQuota | implement the resource qouta feature | ignore
 Kubernetes Scheduler | assign pods to nodes | Remove `spec.nodeName`
+Deployment controller | roll out the pods of deployments | Remove the `deployment.kubernetes.io/revision` annotation from Deployments and ReplicaSets
