@@ -38,6 +38,8 @@ sudo mkdir -p /usr/local/bin && sudo mv /tmp/kubectl-neat /usr/local/bin/
 
 Check that it works with `kubectl neat version`. You can also get the archives and their checksums from the [releases page](https://github.com/davidaparicio/kubectl-neat/releases).
 
+On Windows, download the archive from the releases page and put `kubectl-neat.exe` in a directory in your `PATH`.
+
 ### With krew
 
 If you use [krew](https://krew.sigs.k8s.io/docs/user-guide/setup/install/), the kubectl plugin manager:
