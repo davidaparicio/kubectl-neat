@@ -111,6 +111,9 @@ func neatList(in string) (string, error) {
 		// it only has details of the request, such as resourceVersion and continue
 		return sjson.Delete(draft, "metadata")
 	}
+	if !gjson.Get(draft, "metadata").Exists() {
+		return draft, nil // neatMetadata would add it
+	}
 	draft, err = neatMetadata(draft)
 	if err != nil {
 		return draft, fmt.Errorf("error in neatMetadata : %v", err)
