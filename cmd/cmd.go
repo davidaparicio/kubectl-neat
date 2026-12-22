@@ -11,6 +11,7 @@ import (
 
 	"github.com/ghodss/yaml"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 var outputFormat *string
@@ -45,6 +46,9 @@ kubectl neat -f ./my-pod.json --output yaml`,
 		var err error
 		if *inputFile == "-" {
 			stdin := cmd.InOrStdin()
+			if !cmd.Flag("file").Changed && isTerminal(stdin) {
+				return cmd.Help()
+			}
 			in, err = io.ReadAll(stdin)
 			if err != nil {
 				return err
@@ -66,6 +70,12 @@ kubectl neat -f ./my-pod.json --output yaml`,
 		cmd.Print(string(out))
 		return nil
 	},
+}
+
+// isTerminal tells if a person is expected to type the input. Being a character device is not enough: so is /dev/null
+var isTerminal = func(in io.Reader) bool {
+	f, ok := in.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
 }
 
 var kubectl string = "kubectl"
