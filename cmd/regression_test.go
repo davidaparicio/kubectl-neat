@@ -67,6 +67,32 @@ func TestNeatPreservesMeaning(t *testing.T) {
 			title: "user volume named like a token volume",
 			data:  pod(`{"containers":[{"name":"c","image":"i:1","volumeMounts":[{"name":"kube-api-access-logs","mountPath":"/logs"}]}],"volumes":[{"name":"kube-api-access-logs","hostPath":{"path":"/logs"}}]}`),
 		},
+		{
+			title:  "default tolerations",
+			data:   pod(`{"containers":[{"name":"c","image":"i:1"}],"tolerations":[{"key":"node.kubernetes.io/not-ready","operator":"Exists","effect":"NoExecute","tolerationSeconds":300},{"key":"node.kubernetes.io/unreachable","operator":"Exists","effect":"NoExecute","tolerationSeconds":300}]}`),
+			expect: pod(`{"containers":[{"name":"c","image":"i:1"}]}`),
+		},
+		{
+			title:  "tolerations around the default ones",
+			data:   pod(`{"containers":[{"name":"c","image":"i:1"}],"tolerations":[{"key":"my","operator":"Exists"},{"key":"node.kubernetes.io/not-ready","operator":"Exists","effect":"NoExecute","tolerationSeconds":300},{"key":"my2","operator":"Exists"},{"key":"node.kubernetes.io/unreachable","operator":"Exists","effect":"NoExecute","tolerationSeconds":300}]}`),
+			expect: pod(`{"containers":[{"name":"c","image":"i:1"}],"tolerations":[{"key":"my","operator":"Exists"},{"key":"my2","operator":"Exists"}]}`),
+		},
+		{
+			title: "tolerations similar to the default ones",
+			data:  pod(`{"containers":[{"name":"c","image":"i:1"}],"tolerations":[{"key":"node.kubernetes.io/not-ready","operator":"Exists","effect":"NoExecute","tolerationSeconds":30},{"key":"node.kubernetes.io/unreachable","operator":"Exists","effect":"NoSchedule","tolerationSeconds":300},{"key":"node.kubernetes.io/not-ready","operator":"Equal","value":"a","effect":"NoExecute","tolerationSeconds":300},{"key":"node.kubernetes.io/not-ready","operator":"Exists","effect":"NoExecute","tolerationSeconds":300,"value":""},{"key":"node.kubernetes.io/unreachable","operator":"Exists","effect":"NoExecute"},{"key":"node.kubernetes.io/memory-pressure","operator":"Exists","effect":"NoExecute","tolerationSeconds":300}]}`),
+		},
+		{
+			title: "default tolerations next to one for every taint",
+			data:  pod(`{"containers":[{"name":"c","image":"i:1"}],"tolerations":[{"key":"node.kubernetes.io/not-ready","operator":"Exists","effect":"NoExecute","tolerationSeconds":300},{"key":"node.kubernetes.io/unreachable","operator":"Exists","effect":"NoExecute","tolerationSeconds":300},{"operator":"Exists"}]}`),
+		},
+		{
+			title: "default toleration next to another for the same taint",
+			data:  pod(`{"containers":[{"name":"c","image":"i:1"}],"tolerations":[{"key":"node.kubernetes.io/not-ready","operator":"Exists","effect":"NoExecute","tolerationSeconds":300},{"key":"node.kubernetes.io/not-ready","operator":"Exists"}]}`),
+		},
+		{
+			title: "default tolerations in a pod template",
+			data:  `{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"a"},"spec":{"selector":{"matchLabels":{"app":"a"}},"template":{"metadata":{"labels":{"app":"a"}},"spec":{"containers":[{"name":"c","image":"i:1"}],"tolerations":[{"key":"node.kubernetes.io/not-ready","operator":"Exists","effect":"NoExecute","tolerationSeconds":300},{"key":"node.kubernetes.io/unreachable","operator":"Exists","effect":"NoExecute","tolerationSeconds":300}]}}}}`,
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.title, func(t *testing.T) {
