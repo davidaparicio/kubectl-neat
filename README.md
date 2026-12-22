@@ -22,11 +22,29 @@ If you try to `kubectl get` resources you have created, they will no longer look
 
 ## Installation
 
+### Download the binary
+
+This works on macOS and Linux, on both amd64 and arm64. Download the latest release for your system:
+
+```bash
+curl -sSfL "https://github.com/davidaparicio/kubectl-neat/releases/latest/download/kubectl-neat_$(uname -s | tr A-Z a-z)_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar -xz -C /tmp kubectl-neat
+```
+
+Then move it to a directory in your `PATH`, where kubectl finds it as a plugin:
+
+```bash
+sudo mkdir -p /usr/local/bin && sudo mv /tmp/kubectl-neat /usr/local/bin/
+```
+
+Check that it works with `kubectl neat version`. You can also get the archives and their checksums from the [releases page](https://github.com/davidaparicio/kubectl-neat/releases).
+
+### With krew
+
+If you use [krew](https://krew.sigs.k8s.io/docs/user-guide/setup/install/), the kubectl plugin manager:
+
 ```bash
 kubectl krew install --manifest-url=https://github.com/davidaparicio/kubectl-neat/releases/latest/download/kubectl-neat.yaml
 ```
-
-or just download the binary from the [releases page](https://github.com/davidaparicio/kubectl-neat/releases) if you prefer.
 
 Note that `kubectl krew install neat` installs the original project instead of this fork. If you already have it, run `kubectl krew uninstall neat` first.
 
