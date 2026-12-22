@@ -110,6 +110,49 @@ func TestNeatPreservesMeaning(t *testing.T) {
 	}
 }
 
+// TestNeatSystemAnnotations covers annotations that are written by the system, only for the kinds it writes them on.
+func TestNeatSystemAnnotations(t *testing.T) {
+	const revision = `"deployment.kubernetes.io/revision":"9"`
+	cases := []struct {
+		title       string
+		kind        string
+		annotations string
+		expect      string // empty means that there are no annotations left
+	}{
+		{"deployment revision", "Deployment", revision + `,"my":"a"`, `"my":"a"`},
+		{"replica set revision", "ReplicaSet", revision + `,"my":"a"`, `"my":"a"`},
+		{"only the revision", "Deployment", revision, ""},
+		{"restart", "Deployment", `"kubectl.kubernetes.io/restartedAt":"2026-01-01T00:00:00Z"`, `"kubectl.kubernetes.io/restartedAt":"2026-01-01T00:00:00Z"`},
+		{"revision of another kind", "ConfigMap", revision, revision},
+	}
+	for _, c := range cases {
+		t.Run(c.title, func(t *testing.T) {
+			wrap := func(annotations string) string {
+				if annotations != "" {
+					annotations = `,"annotations":{` + annotations + `}`
+				}
+				return `{"kind":"` + c.kind + `","metadata":{"name":"a"` + annotations + `}}`
+			}
+			have, err := Neat(wrap(c.annotations))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if equal, err := testutil.JSONEqual(have, wrap(c.expect)); err != nil || !equal {
+				t.Errorf("err: %v\nwant: %s\nhave: %s", err, wrap(c.expect), have)
+			}
+		})
+	}
+
+	template := `{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"a"},"spec":{"selector":{"matchLabels":{"app":"a"}},"template":{"metadata":{"annotations":{` + revision + `},"labels":{"app":"a"}},"spec":{"containers":[{"name":"c","image":"i:1"}]}}}}`
+	have, err := Neat(template)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if equal, err := testutil.JSONEqual(have, template); err != nil || !equal {
+		t.Errorf("the pod template has changed, err: %v\nwant: %s\nhave: %s", err, template, have)
+	}
+}
+
 func TestNeatInvalidJSON(t *testing.T) {
 	for _, in := range []string{"{", "{abc", `{"a": "a long value that is never closed`} {
 		if _, err := NeatYAMLOrJSON([]byte(in), "same"); err == nil {

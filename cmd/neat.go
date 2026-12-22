@@ -90,11 +90,23 @@ func Neat(in string) (string, error) {
 	return draft, nil
 }
 
+// systemAnnotations are the annotations that the system writes on each kind, and will write again if they are missing
+var systemAnnotations = map[string][]string{
+	"Deployment": {"deployment.kubernetes.io/revision"},
+	"ReplicaSet": {"deployment.kubernetes.io/revision"},
+}
+
 func neatMetadata(in string) (string, error) {
 	var err error
 	in, err = sjson.Delete(in, `metadata.annotations.kubectl\.kubernetes\.io/last-applied-configuration`)
 	if err != nil {
 		return in, fmt.Errorf("error deleting last-applied-configuration : %v", err)
+	}
+	for _, annotation := range systemAnnotations[gjson.Get(in, "kind").String()] {
+		in, err = sjson.Delete(in, jsonpath.Join("metadata.annotations", annotation))
+		if err != nil {
+			return in, fmt.Errorf("error deleting annotation %s : %v", annotation, err)
+		}
 	}
 	// TODO: prettify this. gjson's @pretty is ok but setRaw the pretty code gives unwanted result
 	newMeta := gjson.Get(in, "{metadata.name,metadata.generateName,metadata.namespace,metadata.labels,metadata.annotations,metadata.finalizers,metadata.ownerReferences}")
