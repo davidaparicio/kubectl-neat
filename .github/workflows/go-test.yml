@@ -40,6 +40,9 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Install bats
-        run: npm install --global bats@1.13.0
+        # the runner user cannot write to npm's default global prefix
+        run: |
+          npm install --global --prefix "$RUNNER_TEMP/bats" bats@1.13.0
+          echo "$RUNNER_TEMP/bats/bin" >> "$GITHUB_PATH"
       - name: Run e2e tests
         run: make test-e2e
