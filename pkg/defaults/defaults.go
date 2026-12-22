@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
+	"os"
+	"strings"
 
 	"github.com/davidaparicio/kubectl-neat/pkg/jsonpath"
 
-	log "github.com/sirupsen/logrus"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -24,8 +26,12 @@ import (
 	storagev1 "k8s.io/kubernetes/pkg/apis/storage/v1"
 )
 
+// Warnings is where to tell about resources whose default values can't be removed
+var Warnings io.Writer = os.Stderr
+
 // NeatDefaults gets a json document representing a Kubernetes resource, and removes all fields with default values.
 // default values is determined by invoking the "defaulting" code from Kubernetes apimachinery
+// If the document doesn't match the types of Kubernetes it is returned as it is, after writing one warning.
 func NeatDefaults(in string) (string, error) {
 	var err error
 
@@ -38,22 +44,31 @@ func NeatDefaults(in string) (string, error) {
 		return in, nil
 	}
 
+	// every candidate is tested against the whole object, so leave out what makes no difference
+	tested := prune(in)
 	var candidates []field
 	if paths, ok := pathsOutsideSpec[pom.Kind]; ok {
 		for _, path := range paths {
-			collectField(gjson.Get(in, path), path, &candidates)
+			collectField(gjson.Get(tested, path), path, &candidates)
 		}
-	} else if specJSON := gjson.Get(in, "spec"); specJSON.IsObject() {
+	} else if specJSON := gjson.Get(tested, "spec"); specJSON.IsObject() {
 		collectFields(specJSON, "spec", &candidates)
 	}
+	if len(candidates) == 0 {
+		return in, nil
+	}
+	if _, err := withDefaults(in); err != nil {
+		warnNotNeated(pom, err)
+		return in, nil
+	}
 
-	// don't delete from 'in' while testing, because that would affect the following isDefault tests
+	// don't delete from 'tested' while testing, because that would affect the following isDefault tests
 	var pathsToDelete []string
 	for _, f := range candidates {
-		isDefault, err := isDefault(f.path, f.value, in)
+		isDefault, err := isDefault(f.path, f.value, tested)
 		if err != nil {
-			log.Error(fmt.Errorf("error determining default for '%s' : %v", f.path, err))
-			continue
+			warnNotNeated(pom, err)
+			return in, nil
 		}
 		if isDefault {
 			pathsToDelete = append(pathsToDelete, f.path)
@@ -62,10 +77,71 @@ func NeatDefaults(in string) (string, error) {
 	return deleteDefaults(in, pathsToDelete)
 }
 
+func warnNotNeated(obj metav1.PartialObjectMetadata, err error) {
+	_, _ = fmt.Fprintf(Warnings, "Warning: the default values of %s %q were not removed: %v\n", obj.Kind, obj.Name, err)
+}
+
+// prune returns the json document 'in' without the parts that Kubernetes neither fills in nor looks at when it computes
+// the default values of other fields. List items are always kept, so that a path is the same in 'in' and in the result.
+func prune(in string) string {
+	var res strings.Builder
+	pruneValue(gjson.Parse(in), "", &res)
+	return res.String()
+}
+
+// pruneValue writes 'cur' to 'res'. name is the closest object key that leads to cur, or empty for the root
+func pruneValue(cur gjson.Result, name string, res *strings.Builder) {
+	if !cur.IsObject() && !cur.IsArray() {
+		res.WriteString(cur.Raw)
+		return
+	}
+	brackets := "{}"
+	if cur.IsArray() {
+		brackets = "[]"
+	}
+	res.WriteByte(brackets[0])
+	first := true
+	cur.ForEach(func(k, v gjson.Result) bool {
+		if cur.IsObject() && isNeverDefaulted(name, k.String(), v) {
+			return true
+		}
+		if !first {
+			res.WriteByte(',')
+		}
+		first = false
+		if cur.IsArray() {
+			pruneValue(v, name, res)
+			return true
+		}
+		res.WriteString(k.Raw)
+		res.WriteByte(':')
+		pruneValue(v, k.String(), res)
+		return true
+	})
+	res.WriteByte(brackets[1])
+}
+
+// isNeverDefaulted tells if the field 'key' has nothing to do with default values. These fields hold most of a large object.
+// parentName is the name of the field that holds it, or empty for the root
+func isNeverDefaulted(parentName string, key string, value gjson.Result) bool {
+	switch key {
+	case "metadata", "status":
+		return parentName == ""
+	case "annotations", "args", "command", "matchExpressions", "matchLabels", "nodeSelector":
+		return value.IsObject() || value.IsArray() // a scalar is a label that happens to have this name
+	case "name", "value":
+		return parentName == "env"
+	case "configMapKeyRef", "secretKeyRef": // unlike fieldRef, resourceFieldRef and fileKeyRef, which have defaults
+		return parentName == "valueFrom"
+	}
+	return false
+}
+
 // pathsOutsideSpec has where to look for default values in the kinds that don't have a spec
 var pathsOutsideSpec = map[string][]string{
 	"MutatingWebhookConfiguration":   {"webhooks"},
 	"PriorityClass":                  {"preemptionPolicy"},
+	"Secret":                         {"type"},
 	"StorageClass":                   {"reclaimPolicy", "volumeBindingMode"},
 	"ValidatingWebhookConfiguration": {"webhooks"},
 }
@@ -112,10 +188,11 @@ type field struct {
 }
 
 // collectFields lists the object fields under 'cur' that might hold a default value, in document order.
-// Two kinds of values are left out on purpose:
+// Some values are left out on purpose:
 //   - scalar list elements: Kubernetes never defaults them, and deleting one to see what is computed in its place
 //     moves the next element there, which makes repeated values look like defaults.
 //   - null values: they are not something that Kubernetes computes.
+//   - labels: they have no defaults, but they can't be pruned because they are the default of some selectors.
 func collectFields(cur gjson.Result, path string, res *[]field) {
 	isArray := cur.IsArray()
 	index := -1
@@ -125,6 +202,9 @@ func collectFields(cur gjson.Result, path string, res *[]field) {
 			index++
 			childPath = fmt.Sprintf("%s.%d", path, index)
 		} else {
+			if k.String() == "labels" && v.IsObject() {
+				return true
+			}
 			childPath = jsonpath.Join(path, k.String())
 		}
 		if !isArray || v.IsObject() || v.IsArray() {

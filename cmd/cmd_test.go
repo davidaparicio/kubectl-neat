@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"strings"
@@ -34,7 +35,7 @@ func TestRootCmd(t *testing.T) {
 		{
 			args:        []string{},
 			stdin:       "",
-			assertError: assertErrorNil,
+			assertError: func(err error) bool { return errors.Is(err, errNoDocument) },
 			expOut:      "",
 		},
 		{
