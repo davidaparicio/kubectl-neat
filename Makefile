@@ -4,12 +4,13 @@
 # make test: run all tests
 # make test-unit: just unit tests
 # make test-e2e: just e2e tests
+# make test-integration: just the kubectl and krew tests, against the current cluster
 # make release: after git tag, release to github and prepare krew file (CI does this when a tag is pushed)
 # make krew-manifest: just prepare krew file, from an existing dist
-# make update-deps: bump all Go dependencies (k8s pins respected via K8S_VERSION)
+# make update-deps: bump the Go dependencies, and Kubernetes to K8S_VERSION
 # make vuln: run govulncheck
 
-.PHONY: test test-unit test-e2e build goreleaser release krew-manifest clean update-deps vuln
+.PHONY: test test-unit test-e2e test-integration build goreleaser release krew-manifest clean update-deps vuln
 
 os ?= $(shell uname -s | tr '[:upper:]' '[:lower:]')
 arch ?= $(shell go env GOARCH | tr '[:upper:]' '[:lower:]')
@@ -17,8 +18,8 @@ underscore = $(word $2,$(subst _, ,$1))
 
 # K8S_VERSION pins both the module version (v0.X.Y) and the
 # k8s.io/kubernetes meta-module version (v1.X.Y). Override on the CLI:
-#   make update-deps K8S_VERSION=0.36.1
-K8S_VERSION ?= 0.36.1
+#   make update-deps K8S_VERSION=0.36.8
+K8S_VERSION ?= 0.36.8
 K8S_KUBERNETES_VERSION ?= 1.$(word 2,$(subst ., ,$(K8S_VERSION))).$(word 3,$(subst ., ,$(K8S_VERSION)))
 
 test: test-unit test-e2e test-integration
@@ -29,7 +30,7 @@ test-unit:
 test-e2e: dist/kubectl-neat_$(os)_$(arch)
 	bats ./test/e2e-cli.bats
 
-test-integration: dist/kubectl-neat_$(os)_$(arch).tar.gz dist/kubectl-neat_$(os)_$(arch)*/kubectl-neat dist/checksums.txt
+test-integration: dist/kubectl-neat_$(os)_$(arch).tar.gz dist/checksums.txt
 	bats ./test/e2e-kubectl.bats
 	bats ./test/e2e-krew.bats
 
@@ -84,22 +85,22 @@ krew-manifest:
 clean:
 	rm -rf dist
 
-# update-deps bumps all Go module dependencies.
+# update-deps bumps the Go module dependencies.
 # Strategy:
-#   1. Rewrite every `replace k8s.io/<x> => k8s.io/<x> v0.A.B` line to K8S_VERSION
-#      (go get -u does NOT touch the right-hand side of replace directives).
-#   2. Pin the direct k8s.io deps explicitly.
-#   3. Bump everything else (-u) and tidy.
+#   1. Upgrade the direct dependencies that aren't part of Kubernetes, and golang.org/x/net for its
+#      security fixes. The other indirect dependencies follow: `go get -u ./...` would move them past
+#      the versions that Kubernetes is tested with, and require k8s.io modules that the replace
+#      directives then override.
+#   2. Point every `replace k8s.io/<x> => k8s.io/<x> v0.A.B` line at K8S_VERSION
+#      (go get does NOT touch the right-hand side of replace directives).
+#   3. Pin the direct k8s.io deps explicitly and tidy.
 # Override the target version with: make update-deps K8S_VERSION=0.35.5
 update-deps:
+	@echo ">> Upgrading direct dependencies"
+	go get golang.org/x/net@latest $$(go list -deps -test -f '{{with .Module}}{{if not (or .Main .Indirect)}}{{.Path}}@latest{{end}}{{end}}' ./... | grep -v '^k8s\.io/' | sort -u)
 	@echo ">> Bumping k8s replace directives to v$(K8S_VERSION)"
-	@sed -i.bak -E 's#(k8s\.io/[a-z0-9-]+ v)0\.[0-9]+\.[0-9]+$$#\1$(K8S_VERSION)#g' go.mod && rm go.mod.bak
+	go mod edit $$(awk '$$1 == "replace" && $$2 ~ /^k8s\.io\// {print "-replace=" $$2 "=" $$2 "@v$(K8S_VERSION)"}' go.mod)
 	@echo ">> Pinning direct k8s deps"
-	go get k8s.io/apimachinery@v$(K8S_VERSION) k8s.io/client-go@v$(K8S_VERSION) k8s.io/kubernetes@v$(K8S_KUBERNETES_VERSION)
-	@echo ">> Upgrading remaining dependencies"
-	go get -u ./...
-	@echo ">> Re-pinning k8s replace directives (go get -u may have drifted indirects)"
-	@sed -i.bak -E 's#(k8s\.io/[a-z0-9-]+ v)0\.[0-9]+\.[0-9]+$$#\1$(K8S_VERSION)#g' go.mod && rm go.mod.bak
 	go get k8s.io/apimachinery@v$(K8S_VERSION) k8s.io/client-go@v$(K8S_VERSION) k8s.io/kubernetes@v$(K8S_KUBERNETES_VERSION)
 	@echo ">> go mod tidy"
 	go mod tidy
@@ -110,5 +111,4 @@ update-deps:
 	@echo ">> Done. Review go.mod / go.sum changes before committing."
 
 vuln:
-	@command -v govulncheck >/dev/null 2>&1 || go install golang.org/x/vuln/cmd/govulncheck@latest
-	govulncheck ./...
+	go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

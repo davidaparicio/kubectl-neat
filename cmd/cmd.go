@@ -9,9 +9,9 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/ghodss/yaml"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
+	"sigs.k8s.io/yaml"
 )
 
 var outputFormat *string

@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/davidaparicio/kubectl-neat/pkg/testutil"
-	"github.com/ghodss/yaml"
+	"sigs.k8s.io/yaml"
 )
 
 // TestFixturesThroughCmd neats every fixture with the real command line, for each input and output format.
