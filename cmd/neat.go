@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/davidaparicio/kubectl-neat/pkg/defaults"
+	"github.com/davidaparicio/kubectl-neat/pkg/jsonpath"
 
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -19,7 +20,7 @@ func Neat(in string) (string, error) {
 		return draft, fmt.Errorf("error in neatPod, input json is empty")
 	}
 	if !gjson.Valid(in) {
-		return draft, fmt.Errorf("error in neatPod, input is not a vaild json: %s", in[:20])
+		return draft, fmt.Errorf("error in neatPod, input is not a valid json: %.20s", in)
 	}
 
 	kind := gjson.Get(in, "kind").String()
@@ -110,24 +111,14 @@ func neatServiceAccount(in string) (string, error) {
 	// sjson.delete(in, "spec.volumes.#(name%default-token-*)")
 	// sjson.delete(in, "spec.containers.#.volumeMounts.#(name%default-token-*)")
 
-	for vi, v := range gjson.Get(in, "spec.volumes").Array() {
-		vname := v.Get("name").String()
-		if strings.HasPrefix(vname, "default-token-") {
-			in, err = sjson.Delete(in, fmt.Sprintf("spec.volumes.%d", vi))
-			if err != nil {
-				continue
-			}
-		}
+	in, err = deleteTokenItems(in, "spec.volumes")
+	if err != nil {
+		return in, err
 	}
-	for ci, c := range gjson.Get(in, "spec.containers").Array() {
-		for vmi, vm := range c.Get("volumeMounts").Array() {
-			vmname := vm.Get("name").String()
-			if strings.HasPrefix(vmname, "default-token-") {
-				in, err = sjson.Delete(in, fmt.Sprintf("spec.containers.%d.volumeMounts.%d", ci, vmi))
-				if err != nil {
-					continue
-				}
-			}
+	for ci := range gjson.Get(in, "spec.containers").Array() {
+		in, err = deleteTokenItems(in, fmt.Sprintf("spec.containers.%d.volumeMounts", ci))
+		if err != nil {
+			return in, err
 		}
 	}
 	in, _ = sjson.Delete(in, "spec.serviceAccount") //Deprecated: Use serviceAccountName instead
@@ -135,67 +126,91 @@ func neatServiceAccount(in string) (string, error) {
 	return in, nil
 }
 
-// neatEmpty removes all zero length elements in the json
-func neatEmpty(in string) (string, error) {
+// deleteTokenItems removes the service account token volumes, or their mounts, from the list at listPath
+func deleteTokenItems(in string, listPath string) (string, error) {
 	var err error
-	jsonResult := gjson.Parse(in)
-	var empties []string
-	findEmptyPathsRecursive(jsonResult, "", &empties)
-	for _, emptyPath := range empties {
-		// if we just delete emptyPath, it may create empty parents
-		// so we walk the path and re-check for emptiness at every level
-		emptyPathParts := strings.Split(emptyPath, ".")
-		for i := len(emptyPathParts); i > 0; i-- {
-			curPath := strings.Join(emptyPathParts[:i], ".")
-			cur := gjson.Get(in, curPath)
-			if isResultEmpty(cur) {
-				in, err = sjson.Delete(in, curPath)
-				if err != nil {
-					continue
-				}
-			}
+	items := gjson.Get(in, listPath).Array()
+	// go backwards, since deleting an item changes the index of the items after it
+	for i := len(items) - 1; i >= 0; i-- {
+		if !strings.HasPrefix(items[i].Get("name").String(), "default-token-") {
+			continue
+		}
+		in, err = sjson.Delete(in, fmt.Sprintf("%s.%d", listPath, i))
+		if err != nil {
+			return in, fmt.Errorf("error deleting token from %s : %v", listPath, err)
 		}
 	}
 	return in, nil
 }
 
-// findEmptyPathsRecursive builds a list of paths that point to zero length elements
-// cur is the current element to look at
-// path is the path to cur
-// res is a pointer to a list of empty paths to populate
-func findEmptyPathsRecursive(cur gjson.Result, path string, res *[]string) {
-	if isResultEmpty(cur) {
-		*res = append(*res, path[1:]) //remove '.' from start
-		return
-	}
-	if !cur.IsArray() && !cur.IsObject() {
-		return
-	}
-	// sjson's ForEach doesn't put track index when iterating arrays, hence the index variable
-	index := -1
-	cur.ForEach(func(k gjson.Result, v gjson.Result) bool {
-		var newPath string
-		if cur.IsArray() {
-			index++
-			newPath = fmt.Sprintf("%s.%d", path, index)
-		} else {
-			newPath = fmt.Sprintf("%s.%s", path, k.Str)
+// neatEmpty removes zero length elements that are known to mean the same as not being there.
+// Any other empty element is kept, because it is often meaningful in Kubernetes. For example, in a NetworkPolicy
+// 'podSelector: {}' selects every pod and 'ingress: [{}]' allows all traffic.
+func neatEmpty(in string) (string, error) {
+	var err error
+	var paths []string
+	findRemovableEmpties(gjson.Parse(in), "", "", &paths)
+	for _, path := range paths {
+		in, err = sjson.Delete(in, path)
+		if err != nil {
+			return in, fmt.Errorf("error deleting empty '%s' : %v", path, err)
 		}
-		findEmptyPathsRecursive(v, newPath, res)
-		return true
-	})
+	}
+	return in, nil
 }
 
-func isResultEmpty(j gjson.Result) bool {
-	v := j.Value()
-	switch vt := v.(type) {
-	// empty string != lack of string. keep empty strings as it's meaningful data
-	// case string:
-	// 	return vt == ""
-	case []interface{}:
-		return len(vt) == 0
-	case map[string]interface{}:
-		return len(vt) == 0
+// findRemovableEmpties builds a list of paths of removable empty elements, children before parents
+// cur is the current element to look at
+// path is the path to cur
+// name is the closest object key that leads to cur, i.e. the name of the list if cur is a list item
+// res is a pointer to a list of paths to populate
+// it returns whether cur is an empty object or list once the paths in res are removed
+func findRemovableEmpties(cur gjson.Result, path string, name string, res *[]string) bool {
+	if !cur.IsArray() && !cur.IsObject() {
+		return false
+	}
+	empty := true
+	// gjson's ForEach doesn't track index when iterating arrays, hence the index variable
+	index := -1
+	cur.ForEach(func(k gjson.Result, v gjson.Result) bool {
+		if cur.IsArray() {
+			index++
+			findRemovableEmpties(v, fmt.Sprintf("%s.%d", path, index), name, res)
+			empty = false // list items are never removed
+			return true
+		}
+		key := k.String()
+		childPath := jsonpath.Join(path, key)
+		if findRemovableEmpties(v, childPath, key, res) && isRemovableWhenEmpty(cur, name, key) {
+			*res = append(*res, childPath)
+		} else {
+			empty = false
+		}
+		return true
+	})
+	return empty
+}
+
+// isRemovableWhenEmpty tells if the field 'key' of 'parent' can be removed when it's empty, without changing the meaning
+// parentName is the name of the field that holds parent, or empty for the root
+func isRemovableWhenEmpty(parent gjson.Result, parentName string, key string) bool {
+	switch key {
+	case "metadata":
+		return parentName == "" || parentName == "template"
+	case "labels", "annotations":
+		return parentName == "metadata"
+	case "resources", "volumeMounts":
+		return isContainerList(parentName)
+	case "securityContext":
+		return isContainerList(parentName) || parent.Get("containers").IsArray()
+	case "volumes":
+		return parent.Get("containers").IsArray()
+	case "strategy", "updateStrategy":
+		return parent.Get("template").IsObject()
 	}
 	return false
+}
+
+func isContainerList(name string) bool {
+	return name == "containers" || name == "initContainers" || name == "ephemeralContainers"
 }

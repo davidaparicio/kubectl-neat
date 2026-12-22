@@ -264,29 +264,29 @@ func TestNeatEmpty(t *testing.T) {
 		expect string
 	}{
 		{
-			title:  "empty object",
-			data:   `{ "foo": "bar", "baz": {} }`,
-			expect: `{ "foo": "bar"}`,
+			title:  "removable object",
+			data:   `{ "foo": "bar", "metadata": {} }`,
+			expect: `{ "foo": "bar" }`,
 		},
 		{
-			title:  "empty array",
-			data:   `{ "foo": "bar", "baz": [] }`,
-			expect: `{ "foo": "bar"}`,
+			title:  "removable parent of removable objects",
+			data:   `{ "foo": "bar", "metadata": { "labels": {}, "annotations": {} } }`,
+			expect: `{ "foo": "bar" }`,
 		},
 		{
-			title:  "empty second arrray element",
-			data:   `{ "foo": [ "bar", {} ] }`,
-			expect: `{ "foo": [ "bar" ] }`,
+			title:  "removable list",
+			data:   `{ "spec": { "containers": [ { "name": "c", "volumeMounts": [], "resources": {} } ], "volumes": [] } }`,
+			expect: `{ "spec": { "containers": [ { "name": "c" } ] } }`,
 		},
 		{
-			title:  "empty array object",
-			data:   `{ "foo": "bar", "baz": { [] } }`,
-			expect: `{ "foo": "bar"}`,
+			title:  "same names with another meaning",
+			data:   `{ "match": { "resources": {} }, "selector": { "labels": {} }, "a.b": { "metadata": {} } }`,
+			expect: `{ "match": { "resources": {} }, "selector": { "labels": {} }, "a.b": { "metadata": {} } }`,
 		},
 		{
-			title:  "single empty array in object",
-			data:   `{ "foo": "bar", "baz": { "fiz": [] } }`,
-			expect: `{ "foo": "bar"}`,
+			title:  "unknown empties",
+			data:   `{ "foo": [ "bar", {}, [] ], "baz": {}, "fiz": [] }`,
+			expect: `{ "foo": [ "bar", {}, [] ], "baz": {}, "fiz": [] }`,
 		},
 	}
 	for _, c := range cases {

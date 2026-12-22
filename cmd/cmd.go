@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"unicode"
 
 	"github.com/ghodss/yaml"
@@ -73,46 +74,100 @@ var getCmd = &cobra.Command{
 	Use: "get",
 	Example: `kubectl neat get -- pod mypod -oyaml
 kubectl neat get -- svc -n default myservice --output json`,
-	FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true}, //don't try to validate kubectl get's flags
+	// kubectl get's flags are unknown to us, and cobra would silently drop them. so take everything as is
+	DisableFlagParsing: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		var out []byte
-		var err error
-		//reset defaults
-		//there are two output settings in this subcommand: kubectl get's and kubectl-neat's
-		//any combination of those can be provided by using the output flag in either side of the --
-		//the most efficient is kubectl: json, kubectl-neat: yaml
-		//0--0->Y--J #choose what's best for us
-		//0--Y->Y--Y #user did specify output in kubectl, so respect that
-		//0--J->J--J #user did specify output in kubectl, so respect that
-		//Y--0->Y--J #user doesn't care about kubectl so use json but convert back
-		//J--0->J--J #user expects json so use it for foth
-		//if the user specified both side we can't touch it
+		getArgs, err := parseGetArgs(args)
+		if err != nil {
+			return err
+		}
+		if getArgs.help {
+			return cmd.Help()
+		}
+		// from here on errors are not about how the command was used
+		cmd.SilenceUsage = true
 
-		//the desired kubectl get output is always json, unless it was explicitly set by the user to yaml in which case the arg is overriden when concatenating the args later
-		cmdArgs := append([]string{"get", "-o", "json"}, args...)
+		//the desired kubectl get output is always json, unless it was explicitly set by the user after the --, in which case the arg is overridden since it comes later
+		cmdArgs := append([]string{"get", "-o", "json"}, getArgs.kubectl...)
 		kubectlCmd := exec.Command(kubectl, cmdArgs...)
-		kres, err := kubectlCmd.CombinedOutput()
+		// kubectl's warnings and errors go directly to the user, they must not be mixed with the resource
+		kubectlCmd.Stderr = cmd.ErrOrStderr()
+		kres, err := kubectlCmd.Output()
 		if err != nil {
 			return fmt.Errorf("error invoking kubectl as %v %v", kubectlCmd.Args, err)
 		}
-		//handle the case of 0--J->J--J
-		outFormat := *outputFormat
-		kubeout := "yaml"
-		for _, arg := range args {
-			if arg == "json" || arg == "ojson" {
-				outFormat = "json"
-			}
-		}
-		if !cmd.Flag("output").Changed && kubeout == "json" {
-			outFormat = "json"
-		}
-		out, err = NeatYAMLOrJSON(kres, outFormat)
+		out, err := NeatYAMLOrJSON(kres, getArgs.output)
 		if err != nil {
 			return err
 		}
 		cmd.Println(string(out))
 		return nil
 	},
+}
+
+// getArgs is the parsed command line of the get subcommand
+type getArgs struct {
+	kubectl []string // arguments to pass to kubectl get
+	output  string   // our output format: yaml or json
+	help    bool
+}
+
+// parseGetArgs splits the arguments of the get subcommand between kubectl-neat and kubectl.
+// Before the -- (or if there isn't one), the output and help flags are ours and the rest is kubectl's.
+// After it everything is kubectl's, but if we weren't given an output format and kubectl was asked for json, use json too.
+func parseGetArgs(args []string) (getArgs, error) {
+	var res getArgs
+	var kubectlOutput string
+	afterDash := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" && !afterDash {
+			afterDash = true
+			continue
+		}
+		if !afterDash && (arg == "-h" || arg == "--help") {
+			res.help = true
+			continue
+		}
+		value, isOutput := "", true
+		switch {
+		case arg == "-o" || arg == "--output":
+			if i+1 < len(args) {
+				value = args[i+1]
+			}
+		case strings.HasPrefix(arg, "--output="):
+			value = strings.TrimPrefix(arg, "--output=")
+		case strings.HasPrefix(arg, "-o"):
+			value = strings.TrimPrefix(strings.TrimPrefix(arg, "-o"), "=")
+		default:
+			isOutput = false
+		}
+		if afterDash {
+			res.kubectl = append(res.kubectl, arg)
+			if isOutput {
+				kubectlOutput = value
+			}
+			continue
+		}
+		if !isOutput {
+			res.kubectl = append(res.kubectl, arg)
+			continue
+		}
+		if value != "yaml" && value != "json" {
+			return res, fmt.Errorf("invalid output format %q, must be yaml or json", value)
+		}
+		res.output = value
+		if arg == "-o" || arg == "--output" {
+			i++ // the value was consumed
+		}
+	}
+	if res.output == "" {
+		res.output = "yaml"
+		if kubectlOutput == "json" {
+			res.output = "json"
+		}
+	}
+	return res, nil
 }
 
 // populated by goreleaser
@@ -133,10 +188,72 @@ func isJSON(s []byte) bool {
 	return bytes.HasPrefix(bytes.TrimLeftFunc(s, unicode.IsSpace), []byte{'{'})
 }
 
+// splitYAML splits a yaml stream to its documents, leaving out the empty ones
+func splitYAML(in []byte) [][]byte {
+	var docs [][]byte
+	var cur []byte
+	hasContent := false
+	flush := func() {
+		if hasContent {
+			docs = append(docs, cur)
+		}
+		cur, hasContent = nil, false
+	}
+	for _, line := range bytes.SplitAfter(in, []byte("\n")) {
+		content := bytes.TrimSpace(line)
+		// markers are only valid at the beginning of a line, and can be followed by a comment or by content
+		if isYAMLMarker(line, "---") {
+			flush()
+			content = bytes.TrimSpace(line[3:])
+		} else if isYAMLMarker(line, "...") {
+			flush()
+			continue
+		}
+		if len(content) > 0 && content[0] != '#' && line[0] != '%' {
+			hasContent = true
+		}
+		cur = append(cur, line...)
+	}
+	flush()
+	return docs
+}
+
+func isYAMLMarker(line []byte, marker string) bool {
+	return bytes.HasPrefix(line, []byte(marker)) && (len(line) == 3 || unicode.IsSpace(rune(line[3])))
+}
+
 // NeatYAMLOrJSON converts 'in' to json if needed, invokes neat, and converts back if needed according the the outputFormat argument: yaml/json/same
+// if 'in' has multiple yaml documents, each is neated separately
 func NeatYAMLOrJSON(in []byte, outputFormat string) (out []byte, err error) {
+	if isJSON(in) {
+		return neatDocument(in, false, outputFormat)
+	}
+	docs := splitYAML(in)
+	if len(docs) == 0 {
+		docs = [][]byte{in}
+	}
+	separator := "---\n"
+	if outputFormat == "json" {
+		separator = "\n"
+	}
+	for i, doc := range docs {
+		neat, err := neatDocument(doc, true, outputFormat)
+		if err != nil {
+			if len(docs) > 1 {
+				err = fmt.Errorf("document %d: %w", i+1, err)
+			}
+			return nil, err
+		}
+		if i > 0 {
+			out = append(out, separator...)
+		}
+		out = append(out, neat...)
+	}
+	return out, nil
+}
+
+func neatDocument(in []byte, itsYaml bool, outputFormat string) (out []byte, err error) {
 	var injson, outjson string
-	itsYaml := !isJSON(in)
 	if itsYaml {
 		injsonbytes, err := yaml.YAMLToJSON(in)
 		if err != nil {
