@@ -23,10 +23,12 @@ If you try to `kubectl get` resources you have created, they will no longer look
 ## Installation
 
 ```bash
-kubectl krew install neat
+kubectl krew install --manifest-url=https://github.com/davidaparicio/kubectl-neat/releases/latest/download/kubectl-neat.yaml
 ```
 
-or just download the binary if you prefer.
+or just download the binary from the [releases page](https://github.com/davidaparicio/kubectl-neat/releases) if you prefer.
+
+Note that `kubectl krew install neat` installs the original project instead of this fork. If you already have it, run `kubectl krew uninstall neat` first.
 
 When used as a kubectl plugin the command is `kubectl neat`, and when used as a standalone executable it's `kubectl-neat`.
 
