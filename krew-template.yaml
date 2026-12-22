@@ -42,3 +42,17 @@ spec:
       uri: https://github.com/davidaparicio/kubectl-neat/releases/download/v2.1.0/kubectl-neat_linux_arm64.tar.gz
       sha256: ${sha256}
       bin: "./kubectl-neat"
+    - selector:
+        matchLabels:
+          os: windows
+          arch: amd64
+      uri: https://github.com/davidaparicio/kubectl-neat/releases/download/v2.1.0/kubectl-neat_windows_amd64.tar.gz
+      sha256: ${sha256}
+      bin: "./kubectl-neat.exe"
+    - selector:
+        matchLabels:
+          os: windows
+          arch: arm64
+      uri: https://github.com/davidaparicio/kubectl-neat/releases/download/v2.1.0/kubectl-neat_windows_arm64.tar.gz
+      sha256: ${sha256}
+      bin: "./kubectl-neat.exe"
