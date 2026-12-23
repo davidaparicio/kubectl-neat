@@ -68,6 +68,7 @@ func TestFixturesThroughCmd(t *testing.T) {
 // resetRootFlags sets the flags to their defaults, since they keep their state between executions
 func resetRootFlags(t *testing.T) {
 	t.Helper()
+	*removePaths = nil // setting this flag adds to it
 	for _, name := range []string{"file", "output"} {
 		flag := rootCmd.Flag(name)
 		if err := flag.Value.Set(flag.DefValue); err != nil {

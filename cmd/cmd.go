@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -18,9 +19,11 @@ import (
 
 var outputFormat *string
 var inputFile *string
+var removePaths *[]string
 
 func init() {
 	outputFormat = rootCmd.PersistentFlags().StringP("output", "o", "yaml", "output format: yaml or json")
+	removePaths = rootCmd.PersistentFlags().StringArray("remove", nil, "path of another field to remove, such as spec.clusterIP (can be repeated)")
 	inputFile = rootCmd.Flags().StringP("file", "f", "-", "file path to neat, or - to read from stdin")
 	rootCmd.SetOut(os.Stdout)
 	rootCmd.SetErr(os.Stderr)
@@ -42,7 +45,8 @@ var rootCmd = &cobra.Command{
 kubectl get pod mypod -oyaml | kubectl neat -o json
 kubectl neat -f - <./my-pod.json
 kubectl neat -f ./my-pod.json
-kubectl neat -f ./my-pod.json --output yaml`,
+kubectl neat -f ./my-pod.json --output yaml
+kubectl neat -f ./my-service.yaml --remove spec.clusterIP --remove spec.ipFamilies`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		var in, out []byte
 		var err error
@@ -69,7 +73,7 @@ kubectl neat -f ./my-pod.json --output yaml`,
 		}
 		// from here on errors are not about how the command was used
 		cmd.SilenceUsage = true
-		out, err = NeatYAMLOrJSON(in, outFormat)
+		out, err = NeatYAMLOrJSON(in, outFormat, *removePaths...)
 		if err != nil {
 			return err
 		}
@@ -97,7 +101,8 @@ var getCmd = &cobra.Command{
 	Use:   "get",
 	Short: "Run kubectl get and neat its output",
 	Example: `kubectl neat get -- pod mypod -oyaml
-kubectl neat get -- svc -n default myservice --output json`,
+kubectl neat get -- svc -n default myservice --output json
+kubectl neat get --remove spec.clusterIP svc myservice`,
 	// kubectl get's flags are unknown to us, and cobra would silently drop them. so take everything as is
 	DisableFlagParsing: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -123,7 +128,7 @@ kubectl neat get -- svc -n default myservice --output json`,
 		if len(bytes.TrimSpace(kres)) == 0 {
 			return nil // nothing was found, and --ignore-not-found makes it a success
 		}
-		out, err := NeatYAMLOrJSON(kres, getArgs.output)
+		out, err := NeatYAMLOrJSON(kres, getArgs.output, getArgs.remove...)
 		if err != nil {
 			return err
 		}
@@ -136,11 +141,12 @@ kubectl neat get -- svc -n default myservice --output json`,
 type getArgs struct {
 	kubectl []string // arguments to pass to kubectl get
 	output  string   // our output format: yaml or json
+	remove  []string // paths of more fields to remove
 	help    bool
 }
 
 // parseGetArgs splits the arguments of the get subcommand between kubectl-neat and kubectl.
-// Before the -- (or if there isn't one), the output and help flags are ours and the rest is kubectl's.
+// Before the -- (or if there isn't one), the output, remove and help flags are ours and the rest is kubectl's.
 // After it everything is kubectl's, but if we weren't given an output format and kubectl was asked for json, use json too.
 func parseGetArgs(args []string) (getArgs, error) {
 	var res getArgs
@@ -154,6 +160,16 @@ func parseGetArgs(args []string) (getArgs, error) {
 		}
 		if !afterDash && (arg == "-h" || arg == "--help") {
 			res.help = true
+			continue
+		}
+		if path, hasValue := strings.CutPrefix(arg, "--remove="); !afterDash && (hasValue || arg == "--remove") {
+			if !hasValue {
+				if i++; i == len(args) {
+					return res, errors.New("flag needs an argument: --remove")
+				}
+				path = args[i]
+			}
+			res.remove = append(res.remove, path)
 			continue
 		}
 		value, isOutput := "", true
@@ -270,11 +286,20 @@ func splitJSON(in []byte) ([][]byte, error) {
 	}
 }
 
+// validPath matches keys separated by dots. The characters that have a meaning in a path must be escaped with a backslash
+var validPath = regexp.MustCompile(`^([^][{}*?#|@.\\]|\\.)+(\.([^][{}*?#|@.\\]|\\.)+)*$`)
+
 var errNoDocument = errors.New("there is no Kubernetes resource in the input, it is empty")
 
 // NeatYAMLOrJSON converts 'in' to json if needed, invokes neat, and converts back if needed according the the outputFormat argument: yaml/json/same
 // if 'in' has multiple documents, each is neated separately. Every document of the output ends with a newline.
-func NeatYAMLOrJSON(in []byte, outputFormat string) (out []byte, err error) {
+// remove has the paths of more fields to remove, see Neat.
+func NeatYAMLOrJSON(in []byte, outputFormat string, remove ...string) (out []byte, err error) {
+	for _, path := range remove {
+		if !validPath.MatchString(path) {
+			return nil, fmt.Errorf(`invalid path to remove %q, it must be like spec.clusterIP or metadata.annotations.example\.com/build`, path)
+		}
+	}
 	var docs [][]byte
 	itsYaml := !isJSON(in)
 	if itsYaml {
@@ -287,7 +312,7 @@ func NeatYAMLOrJSON(in []byte, outputFormat string) (out []byte, err error) {
 	}
 	toYaml := outputFormat == "yaml" || (outputFormat == "same" && itsYaml)
 	for i, doc := range docs {
-		neat, err := neatDocument(doc, itsYaml, toYaml)
+		neat, err := neatDocument(doc, itsYaml, toYaml, remove)
 		if err != nil {
 			if len(docs) > 1 {
 				err = fmt.Errorf("document %d: %w", i+1, err)
@@ -309,7 +334,7 @@ func NeatYAMLOrJSON(in []byte, outputFormat string) (out []byte, err error) {
 }
 
 // neatDocument neats a single document. The result is nil if the document is null
-func neatDocument(in []byte, itsYaml bool, toYaml bool) (out []byte, err error) {
+func neatDocument(in []byte, itsYaml bool, toYaml bool, remove []string) (out []byte, err error) {
 	if itsYaml {
 		in, err = yaml.YAMLToJSON(in)
 		if err != nil {
@@ -320,7 +345,7 @@ func neatDocument(in []byte, itsYaml bool, toYaml bool) (out []byte, err error) 
 		return nil, nil
 	}
 
-	outjson, err := Neat(string(in))
+	outjson, err := Neat(string(in), remove...)
 	if err != nil {
 		return nil, fmt.Errorf("error neating : %v", err)
 	}
