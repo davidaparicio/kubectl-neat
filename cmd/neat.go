@@ -12,10 +12,15 @@ import (
 	"github.com/tidwall/sjson"
 )
 
+// Removal is a field to remove even if it isn't clutter
+type Removal struct {
+	Path  string // in the syntax of sjson
+	Found bool   // set by Neat when the field is in the resource
+}
+
 // Neat gets a Kubernetes resource json as string and de-clutters it to make it more readable.
-// remove has the paths of more fields to remove, in the syntax of sjson. Those that don't exist are ignored.
-// In a list, they are the paths in each item.
-func Neat(in string, remove ...string) (string, error) {
+// remove has more fields to remove. Those that don't exist are ignored. In a list, they are removed from each item.
+func Neat(in string, remove ...*Removal) (string, error) {
 	var err error
 	draft := in
 
@@ -86,10 +91,15 @@ func Neat(in string, remove ...string) (string, error) {
 	if err != nil {
 		return draft, fmt.Errorf("error in neatStatus : %v", err)
 	}
-	for _, path := range remove {
-		draft, err = sjson.Delete(draft, path)
+	for _, r := range remove {
+		if list := listInPath(in, r.Path); list != "" {
+			return draft, fmt.Errorf("can't remove %s, because %s is a list", r.Path, list)
+		}
+		// look at the input, since the field could be clutter that is already gone
+		r.Found = r.Found || gjson.Get(in, r.Path).Exists()
+		draft, err = sjson.Delete(draft, r.Path)
 		if err != nil {
-			return draft, fmt.Errorf("error removing %s : %v", path, err)
+			return draft, fmt.Errorf("error removing %s : %v", r.Path, err)
 		}
 	}
 	// this goes last, to remove what the others left empty
@@ -99,6 +109,16 @@ func Neat(in string, remove ...string) (string, error) {
 	}
 
 	return draft, nil
+}
+
+// listInPath returns the path of the list that holds the field at path, or empty if it's not inside a list
+func listInPath(in string, path string) string {
+	for i, c := range path {
+		if c == '.' && i > 0 && path[i-1] != '\\' && gjson.Get(in, path[:i]).IsArray() {
+			return path[:i]
+		}
+	}
+	return ""
 }
 
 // isList tells if the input is a List, or a list of a single kind such as PodList
@@ -120,7 +140,7 @@ func isList(in string) bool {
 }
 
 // neatList neats every item of a list, and the list itself
-func neatList(in string, remove []string) (string, error) {
+func neatList(in string, remove []*Removal) (string, error) {
 	var err error
 	draft := in
 	kind := gjson.Get(in, "kind").String()
@@ -175,7 +195,7 @@ func neatList(in string, remove []string) (string, error) {
 
 // neatTypedItem neats an item of a list of a single kind.
 // The api server leaves apiVersion and kind out of these items, so they are added only while neating.
-func neatTypedItem(item gjson.Result, apiVersion string, kind string, remove []string) (string, error) {
+func neatTypedItem(item gjson.Result, apiVersion string, kind string, remove []*Removal) (string, error) {
 	var err error
 	draft := item.String()
 	if !item.IsObject() || item.Get("apiVersion").Exists() || item.Get("kind").Exists() {

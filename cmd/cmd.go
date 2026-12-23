@@ -48,7 +48,7 @@ kubectl neat -f ./my-pod.json
 kubectl neat -f ./my-pod.json --output yaml
 kubectl neat -f ./my-service.yaml --remove spec.clusterIP --remove spec.ipFamilies`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		var in, out []byte
+		var in []byte
 		var err error
 		outFormat := *outputFormat
 		if !cmd.Flag("output").Changed {
@@ -73,13 +73,27 @@ kubectl neat -f ./my-service.yaml --remove spec.clusterIP --remove spec.ipFamili
 		}
 		// from here on errors are not about how the command was used
 		cmd.SilenceUsage = true
-		out, err = NeatYAMLOrJSON(in, outFormat, *removePaths...)
-		if err != nil {
-			return err
-		}
-		cmd.Print(string(out))
-		return nil
+		return printNeat(cmd, in, outFormat, *removePaths)
 	},
+}
+
+// printNeat prints 'in' neated, without the fields at removePaths, and warns about the paths that matched nothing
+func printNeat(cmd *cobra.Command, in []byte, outputFormat string, removePaths []string) error {
+	var remove []*Removal
+	for _, path := range removePaths {
+		remove = append(remove, &Removal{Path: path})
+	}
+	out, err := NeatYAMLOrJSON(in, outputFormat, remove...)
+	if err != nil {
+		return err
+	}
+	cmd.Print(string(out))
+	for _, r := range remove {
+		if !r.Found {
+			cmd.PrintErrf("Warning: --remove %s matched nothing. Check the spelling, and escape the dots inside a key with a backslash\n", r.Path)
+		}
+	}
+	return nil
 }
 
 func validateOutputFormat(format string) error {
@@ -128,12 +142,7 @@ kubectl neat get --remove spec.clusterIP svc myservice`,
 		if len(bytes.TrimSpace(kres)) == 0 {
 			return nil // nothing was found, and --ignore-not-found makes it a success
 		}
-		out, err := NeatYAMLOrJSON(kres, getArgs.output, getArgs.remove...)
-		if err != nil {
-			return err
-		}
-		cmd.Print(string(out))
-		return nil
+		return printNeat(cmd, kres, getArgs.output, getArgs.remove)
 	},
 }
 
@@ -293,11 +302,11 @@ var errNoDocument = errors.New("there is no Kubernetes resource in the input, it
 
 // NeatYAMLOrJSON converts 'in' to json if needed, invokes neat, and converts back if needed according the the outputFormat argument: yaml/json/same
 // if 'in' has multiple documents, each is neated separately. Every document of the output ends with a newline.
-// remove has the paths of more fields to remove, see Neat.
-func NeatYAMLOrJSON(in []byte, outputFormat string, remove ...string) (out []byte, err error) {
-	for _, path := range remove {
-		if !validPath.MatchString(path) {
-			return nil, fmt.Errorf(`invalid path to remove %q, it must be like spec.clusterIP or metadata.annotations.example\.com/build`, path)
+// remove has more fields to remove, see Neat.
+func NeatYAMLOrJSON(in []byte, outputFormat string, remove ...*Removal) (out []byte, err error) {
+	for _, r := range remove {
+		if !validPath.MatchString(r.Path) {
+			return nil, fmt.Errorf(`invalid path to remove %q, it must be like spec.clusterIP or metadata.annotations.example\.com/build`, r.Path)
 		}
 	}
 	var docs [][]byte
@@ -334,7 +343,7 @@ func NeatYAMLOrJSON(in []byte, outputFormat string, remove ...string) (out []byt
 }
 
 // neatDocument neats a single document. The result is nil if the document is null
-func neatDocument(in []byte, itsYaml bool, toYaml bool, remove []string) (out []byte, err error) {
+func neatDocument(in []byte, itsYaml bool, toYaml bool, remove []*Removal) (out []byte, err error) {
 	if itsYaml {
 		in, err = yaml.YAMLToJSON(in)
 		if err != nil {
