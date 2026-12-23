@@ -68,7 +68,41 @@ func TestRemoveInvalidPath(t *testing.T) {
 			t.Errorf("path %q: expected an error and no output, have: %v, %q", path, err, stdout)
 		}
 	}
+	const service = `{"apiVersion":"v1","kind":"Service","spec":{"ports":[{"port":1},{"port":2}]}}`
+	for _, path := range []string{"spec.ports.0", "spec.ports.-1", "spec.ports.0.port", "spec.ports.port"} {
+		stdout, _, err := runRoot(t, service, "--remove", path)
+		if err == nil || !strings.Contains(err.Error(), "spec.ports is a list") || stdout != "" {
+			t.Errorf("path %q: expected an error and no output, have: %v, %q", path, err, stdout)
+		}
+	}
 	if _, _, err := runRoot(t, "", "get", "pod", "--remove"); err == nil || !strings.Contains(err.Error(), "needs an argument") {
 		t.Errorf("expected an error about the missing path, have: %v", err)
+	}
+}
+
+func TestRemoveWarning(t *testing.T) {
+	const in = `{"apiVersion":"v1","kind":"List","items":[
+		{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"a","uid":"u","annotations":{"example.com/a":"1"}},"data":{"1":"x"}},
+		{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"b"}}]}`
+	cases := []struct {
+		title, path string
+		warns       bool
+	}{
+		{"misspelled", "dta", true},
+		{"dot that isn't escaped", "metadata.annotations.example.com/a", true},
+		{"only in one item", `metadata.annotations.example\.com/a`, false},
+		{"already removed by neat", "metadata.uid", false},
+		{"number that is a key", "data.1", false},
+	}
+	for _, c := range cases {
+		t.Run(c.title, func(t *testing.T) {
+			stdout, stderr, err := runRoot(t, in, "--remove", c.path)
+			if err != nil || stdout == "" {
+				t.Errorf("expected an output, have: %v, %q", err, stdout)
+			}
+			if warned := strings.Contains(stderr, "--remove "+c.path+" matched nothing"); warned != c.warns {
+				t.Errorf("want a warning: %v, have: %q", c.warns, stderr)
+			}
+		})
 	}
 }

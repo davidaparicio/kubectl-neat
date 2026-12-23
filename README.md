@@ -93,9 +93,9 @@ kubectl neat get --remove spec.clusterIP svc myservice
 kubectl get deployment web -o yaml | kubectl neat --remove 'spec.template.metadata.annotations.kubectl\.kubernetes\.io/restartedAt'
 ```
 
-Escape the dots inside a key with a backslash, like in the `jsonpath` output of kubectl, and quote the path so that the shell keeps the backslash. Wildcards aren't supported.
+Escape the dots inside a key with a backslash, like in the `jsonpath` output of kubectl, and quote the path so that the shell keeps the backslash. Wildcards and fields inside a list, such as `spec.ports.0`, aren't supported.
 
-The path is removed from every document, and from every item of a list. Those that don't have it are left as they are, so check the spelling if nothing changes.
+The path is removed from every document, and from every item of a list. Those that don't have it are left as they are, and if none has it there is a warning.
 
 Before you apply the result, note that:
 
