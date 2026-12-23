@@ -13,7 +13,9 @@ import (
 )
 
 // Neat gets a Kubernetes resource json as string and de-clutters it to make it more readable.
-func Neat(in string) (string, error) {
+// remove has the paths of more fields to remove, in the syntax of sjson. Those that don't exist are ignored.
+// In a list, they are the paths in each item.
+func Neat(in string, remove ...string) (string, error) {
 	var err error
 	draft := in
 
@@ -27,7 +29,7 @@ func Neat(in string) (string, error) {
 	kind := gjson.Get(in, "kind").String()
 
 	if isList(in) {
-		return neatList(in)
+		return neatList(in, remove)
 	}
 
 	// defaults neating
@@ -84,6 +86,13 @@ func Neat(in string) (string, error) {
 	if err != nil {
 		return draft, fmt.Errorf("error in neatStatus : %v", err)
 	}
+	for _, path := range remove {
+		draft, err = sjson.Delete(draft, path)
+		if err != nil {
+			return draft, fmt.Errorf("error removing %s : %v", path, err)
+		}
+	}
+	// this goes last, to remove what the others left empty
 	draft, err = neatEmpty(draft)
 	if err != nil {
 		return draft, fmt.Errorf("error in neatEmpty : %v", err)
@@ -111,7 +120,7 @@ func isList(in string) bool {
 }
 
 // neatList neats every item of a list, and the list itself
-func neatList(in string) (string, error) {
+func neatList(in string, remove []string) (string, error) {
 	var err error
 	draft := in
 	kind := gjson.Get(in, "kind").String()
@@ -123,9 +132,9 @@ func neatList(in string) (string, error) {
 	for i, item := range items.Array() {
 		var itemNeat string
 		if kind == "List" {
-			itemNeat, err = Neat(item.String())
+			itemNeat, err = Neat(item.String(), remove...)
 		} else {
-			itemNeat, err = neatTypedItem(item, apiVersion, strings.TrimSuffix(kind, "List"))
+			itemNeat, err = neatTypedItem(item, apiVersion, strings.TrimSuffix(kind, "List"), remove)
 		}
 		if err != nil {
 			title := fmt.Sprintf("item %d", i+1)
@@ -166,11 +175,11 @@ func neatList(in string) (string, error) {
 
 // neatTypedItem neats an item of a list of a single kind.
 // The api server leaves apiVersion and kind out of these items, so they are added only while neating.
-func neatTypedItem(item gjson.Result, apiVersion string, kind string) (string, error) {
+func neatTypedItem(item gjson.Result, apiVersion string, kind string, remove []string) (string, error) {
 	var err error
 	draft := item.String()
 	if !item.IsObject() || item.Get("apiVersion").Exists() || item.Get("kind").Exists() {
-		return Neat(draft)
+		return Neat(draft, remove...)
 	}
 	for _, f := range [][2]string{{"apiVersion", apiVersion}, {"kind", kind}} {
 		draft, err = sjson.Set(draft, f[0], f[1])
@@ -178,7 +187,7 @@ func neatTypedItem(item gjson.Result, apiVersion string, kind string) (string, e
 			return draft, fmt.Errorf("error setting %s : %v", f[0], err)
 		}
 	}
-	draft, err = Neat(draft)
+	draft, err = Neat(draft, remove...)
 	if err != nil {
 		return draft, err
 	}

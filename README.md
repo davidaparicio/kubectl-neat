@@ -81,11 +81,33 @@ kubectl neat -f ./my-pod.json
 kubectl neat -f ./my-pod.json --output yaml
 ```
 
+### Remove more fields
+
+kubectl-neat keeps a field when it [can't tell if you set it](#fields-that-can-be-yours-or-the-systems). To remove it anyway, pass its path with `--remove`, once for each field:
+
+```bash
+kubectl neat -f ./my-service.yaml --remove spec.clusterIP --remove spec.ipFamilies
+
+kubectl neat get --remove spec.clusterIP svc myservice
+
+kubectl get deployment web -o yaml | kubectl neat --remove 'spec.template.metadata.annotations.kubectl\.kubernetes\.io/restartedAt'
+```
+
+Escape the dots inside a key with a backslash, like in the `jsonpath` output of kubectl, and quote the path so that the shell keeps the backslash. Wildcards aren't supported.
+
+The path is removed from every document, and from every item of a list. Those that don't have it are left as they are, so check the spelling if nothing changes.
+
+Before you apply the result, note that:
+
+- Removing `spec.clusterIP` also removes `clusterIP: None`, which turns a headless Service into a normal one.
+- A dual-stack Service has its addresses in `spec.clusterIPs` too, so remove both.
+- Removing `restartedAt` changes the pod template, so applying the result can restart the pods.
+
 ### Kubernetes - kubectl get wrapper
 
 This mode is invoked by calling the `get` subcommand, i.e `kubectl neat get ...`. It is a convenience to run `kubectl get` and then `kubectl neat` the output in a single command. It accepts any argument that `kubectl get` accepts and passes those arguments as is to `kubectl get`. Since it executes `kubectl`, it need to be able to find it in the path.
 
-The `--` is optional. Before it, `-o/--output` sets the output format of kubectl-neat (`yaml` or `json`) and any other flag is passed to `kubectl get`. After it, everything is passed to `kubectl get`.
+The `--` is optional. Before it, `-o/--output` sets the output format of kubectl-neat (`yaml` or `json`), `--remove` [removes more fields](#remove-more-fields), and any other flag is passed to `kubectl get`. After it, everything is passed to `kubectl get`.
 
 Examples:
 ```bash
@@ -137,5 +159,5 @@ SecurityContextConstraint (OpenShift) | validate pods and set their security con
 Some fields look the same whether you or Kubernetes set them, so check them before you apply the output of kubectl-neat:
 
 - `spec.nodeName` of a Pod is always removed, because the scheduler sets it on every Pod. If you pinned a Pod to a node with this field, add it back.
-- `spec.clusterIP` and `spec.ipFamilies` of a Service are kept, because you can choose them, and `clusterIP: None` makes the Service headless. If the address was allocated by Kubernetes, remove it to create the Service again elsewhere.
-- `spec.volumeName` of a PersistentVolumeClaim is kept, because you can use it to choose a volume. If Kubernetes chose the volume, remove it to get a new one.
+- `spec.clusterIP` and `spec.ipFamilies` of a Service are kept, because you can choose them, and `clusterIP: None` makes the Service headless. If the address was allocated by Kubernetes, [remove it](#remove-more-fields) to create the Service again elsewhere.
+- `spec.volumeName` of a PersistentVolumeClaim is kept, because you can use it to choose a volume. If Kubernetes chose the volume, [remove it](#remove-more-fields) to get a new one.
